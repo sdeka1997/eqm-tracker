@@ -136,6 +136,26 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
             <div className="flex items-center gap-2">
               <h2 className="font-semibold text-slate-800">Card Spend</h2>
               <button onClick={onAddManual} className="text-xs text-alaska-blue hover:underline font-medium">+ Add</button>
+              <span
+                title="Change statement closing day"
+                className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-alaska-blue focus-within:ring-2 focus-within:ring-alaska-blue"
+              >
+                <span aria-hidden="true" className="relative mt-0.5 h-3.5 w-4 rounded-sm border border-current">
+                  <span className="absolute inset-x-0 top-[3px] border-t border-current" />
+                  <span className="absolute -top-1 left-[3px] right-[3px] h-1.5 border-x border-current" />
+                </span>
+                <select
+                  aria-label="Statement closing day"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  value={closingDay ?? ''}
+                  onChange={e => onClosingDayChange(e.target.value ? Number(e.target.value) : null)}
+                >
+                  <option value="">Month end</option>
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                    <option key={day} value={day}>{day}</option>
+                  ))}
+                </select>
+              </span>
             </div>
             {onSync && (hasCardItems || cardConnected) && (
               <button
@@ -148,23 +168,6 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
           </div>
         </div>
 
-        <label className="mb-4 flex items-center gap-2 text-xs text-slate-600">
-          Statement closing day
-          <span className="relative inline-flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 focus-within:ring-2 focus-within:ring-alaska-blue">
-            <span aria-hidden="true">{closingDay ?? 'Month end'}</span>
-            <span aria-hidden="true" className="-mt-0.5 h-1.5 w-1.5 rotate-45 border-b border-r border-slate-500" />
-            <select
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              value={closingDay ?? ''}
-              onChange={e => onClosingDayChange(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">Month end</option>
-              {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
-                <option key={day} value={day}>{day}</option>
-              ))}
-            </select>
-          </span>
-        </label>
         {settingsError && <p role="alert" className="mb-3 text-xs text-red-600">Could not save the statement closing day.</p>}
 
         <UndoToasts queue={undoQueue} onUndo={undo} />
