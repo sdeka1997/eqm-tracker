@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { formatMonth, groupByMonth, calculateCardSpendPoints, isProjectionOverdue, getToday, isCardItem, projectionSnapshot, rankChargeSuggestions } from '../utils/calculations'
+import { summarizeCardCycle, isProjectionAwaitingMatch, isProjectionOverdue, getToday, projectionSnapshot, rankChargeSuggestions } from '../utils/calculations'
 import MatchPicker, { dayGapLabel, FlagNote } from './MatchPicker'
 import Modal from './Modal'
 import { useEscapeClose } from '../hooks/useEscapeClose'
@@ -41,7 +41,6 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
           {date !== activity.date && (
             <p className="text-xs text-amber-600 bg-amber-50 rounded-lg px-3 py-2">
               Moving from {activity.date} → {date}
-              {activity.date?.slice(0, 7) !== date.slice(0, 7) && ' (different month — SP will be recalculated)'}
             </p>
           )}
         </div>
@@ -78,7 +77,7 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
     <Modal onClose={onClose} maxWidth="max-w-sm">
       <div className="p-5 border-b border-slate-100">
         <h3 className="font-semibold text-slate-800">Projected purchase</h3>
-        <p className="text-xs text-slate-400 mt-0.5">Counts as planned until you match it to the real charge. If it is still unmatched a week after its date, it stops counting.</p>
+        <p className="text-xs text-slate-400 mt-0.5">Counts as planned before its expected date. Once that date arrives, match it to the posted charge.</p>
       </div>
       <div className="p-5 space-y-3">
         <input className={inputCls} value={notes} onChange={e => setNotes(e.target.value)} placeholder="What is it?" />
@@ -109,18 +108,14 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
   )
 }
 
-export default function CardSpendSection({ activities, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected }) {
+export default function CardSpendSection({ cycles, cardCharges, closingDay, onClosingDayChange, settingsError, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
   const { requestDelete, undo, queue: undoQueue, pendingIds } = useUndoDelete(onDelete)
   const deleteItem = a => requestDelete(a.id, a.type === 'anniversary_bonus' ? 'Anniversary bonus' : a.notes || 'Card spend')
 
-  const cardItems = activities.filter(a => isCardItem(a) && !pendingIds.has(a.id))
-
-  const byMonth = groupByMonth(cardItems)
-  const months = Object.keys(byMonth).sort((a, b) => b.localeCompare(a))
-  const totalSP = calculateCardSpendPoints(cardItems)
+  const hasCardItems = cycles.some(cycle => cycle.items.some(a => !pendingIds.has(a.id)))
   const [editingProjection, setEditingProjection] = useState(null)
   const today = getToday()
 
@@ -140,7 +135,7 @@ export default function CardSpendSection({ activities, onAdd, onDelete, onUpdate
               <h2 className="font-semibold text-slate-800">Card Spend</h2>
               <button onClick={onAddManual} className="text-xs text-alaska-blue hover:underline font-medium">+ Add</button>
             </div>
-            {onSync && (cardItems.length > 0 || cardConnected) && (
+            {onSync && (hasCardItems || cardConnected) && (
               <button
                 onClick={onSync}
                 className="text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors"
@@ -151,9 +146,24 @@ export default function CardSpendSection({ activities, onAdd, onDelete, onUpdate
           </div>
         </div>
 
+        <label className="mb-4 flex items-center gap-2 text-xs text-slate-600">
+          Statement closing day
+          <select
+            className="rounded-lg border border-slate-200 px-2 py-1"
+            value={closingDay ?? ''}
+            onChange={e => onClosingDayChange(e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">Last day of month</option>
+            {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+              <option key={day} value={day}>{day}</option>
+            ))}
+          </select>
+        </label>
+        {settingsError && <p role="alert" className="mb-3 text-xs text-red-600">Could not save the statement closing day.</p>}
+
         <UndoToasts queue={undoQueue} onUndo={undo} />
 
-        {cardItems.length === 0 ? (
+        {!hasCardItems ? (
           <div className="text-center py-8 space-y-3">
             <p className="text-sm text-slate-400">No transactions yet</p>
             {onSync && !cardConnected && (
@@ -167,29 +177,25 @@ export default function CardSpendSection({ activities, onAdd, onDelete, onUpdate
           </div>
         ) : (
         <div className="space-y-2">
-          {months.map(month => {
-            const items = [...byMonth[month]].sort((a, b) => (b.type === 'card_projection') - (a.type === 'card_projection'))
-            // Planned purchases count in the month's totals like future flights do;
-            // the Projected tag on each row is where the distinction lives.
+          {cycles.map(({ key, close, isBonus, items: cycleItems }) => {
+            const items = cycleItems.filter(a => !pendingIds.has(a.id))
+              .sort((a, b) => (b.type === 'card_projection') - (a.type === 'card_projection'))
+            if (!items.length) return null
             const overdueCount = items.filter(a => a.type === 'card_projection' && isProjectionOverdue(a, today)).length
-            const monthSpend = items.filter(a => a.type === 'card_spend' || (a.type === 'card_projection' && !isProjectionOverdue(a, today))).reduce((sum, a) => sum + (a.amount || 0), 0)
-            const bonusSP = items.filter(a => a.type === 'anniversary_bonus').reduce((sum, a) => sum + (a.statusPoints || 0), 0)
-            const monthSP = Math.round(monthSpend / 2) + bonusSP
-            const hasBonus = items.some(a => a.type === 'anniversary_bonus')
-            const currentMonth = new Date().toISOString().slice(0, 7)
-            const isOpen = expanded !== null ? expanded === month : month === currentMonth
+            const { spend, points } = summarizeCardCycle(items, close, today)
+            const isOpen = expanded === key || (expanded === null && key === cycles[0].key)
 
             return (
-              <div key={month} className="border border-slate-100 rounded-xl overflow-hidden">
+              <div key={key} className="border border-slate-100 rounded-xl overflow-hidden">
                 <button
-                  onClick={() => setExpanded(isOpen ? null : month)}
+                  onClick={() => setExpanded(isOpen ? '' : key)}
                   className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 transition-colors text-left"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-semibold text-slate-800">{formatMonth(month)}</span>
-                    {monthSpend > 0 && (
+                    <span className="text-sm font-semibold text-slate-800">{isBonus ? 'Anniversary bonus' : 'Statement closes'} {close || ' · No date'}</span>
+                    {spend > 0 && (
                       <span className="text-xs text-slate-400">
-                        ${monthSpend.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        ${spend.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     )}
                     {overdueCount > 0 && (
@@ -197,7 +203,7 @@ export default function CardSpendSection({ activities, onAdd, onDelete, onUpdate
                     )}
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-bold text-alaska-blue">{monthSP > 0 ? '+' : ''}{monthSP.toLocaleString()} SP</span>
+                    <span className="text-sm font-bold text-alaska-blue">{points > 0 ? '+' : ''}{points.toLocaleString()} SP</span>
                     <span className="text-slate-300 text-xs">{isOpen ? '▲' : '▼'}</span>
                   </div>
                 </button>
@@ -218,10 +224,11 @@ export default function CardSpendSection({ activities, onAdd, onDelete, onUpdate
                           <div className="text-xs text-slate-400">
                             {a.date}
                             {isProjectionOverdue(a, today) && <span className="text-amber-600"> · Overdue</span>}
+                            {isProjectionAwaitingMatch(a, today) && <span className="text-amber-600"> · Awaiting match</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <div className={`text-xs font-medium border border-dashed rounded px-1.5 py-0.5 ${isProjectionOverdue(a, today) ? 'text-slate-300 border-slate-200 line-through' : 'text-slate-500 border-slate-300'}`}>
+                          <div className={`text-xs font-medium border border-dashed rounded px-1.5 py-0.5 ${a.date <= today ? 'text-slate-300 border-slate-200 line-through' : 'text-slate-500 border-slate-300'}`}>
                             -${(a.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </div>
                         </div>
@@ -268,7 +275,7 @@ export default function CardSpendSection({ activities, onAdd, onDelete, onUpdate
       {editingProjection && (
         <ProjectionModal
           projection={editingProjection}
-          transactions={cardItems.filter(a => a.type === 'card_spend' && !a.plannedAs)}
+          transactions={cardCharges.filter(a => !a.plannedAs && !pendingIds.has(a.id))}
           onSave={async data => { await onUpdate(editingProjection.id, data); setEditingProjection(null) }}
           onDelete={() => { deleteItem(editingProjection); setEditingProjection(null) }}
           onMatch={async tx => {

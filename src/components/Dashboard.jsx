@@ -14,7 +14,7 @@ import CardSpendSection from './CardSpendSection'
 import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
-import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, calculateCardSpendPoints, calculateCardProjectionPoints, projectionSnapshot, countsTowardStatus, isFlight, isManualFlight, getToday } from '../utils/calculations'
+import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
 import Spinner from './Spinner'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
@@ -45,7 +45,23 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity } = useActivities(user.uid, year)
+  const [statementClosingDay, setStatementClosingDay] = useState(null)
+  const [statementSettingsError, setStatementSettingsError] = useState(false)
+  const { activities, allActivities, cardCycles, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity } = useActivities(user.uid, year, statementClosingDay)
+
+  async function saveStatementClosingDay(day) {
+    setStatementSettingsError(false)
+    if (demo) {
+      setStatementClosingDay(day)
+      return
+    }
+    try {
+      await setDoc(doc(db, 'users', user.uid), { statementClosingDay: day }, { merge: true })
+    } catch {
+      setStatementSettingsError(true)
+    }
+  }
+
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
   const prevPendingLengthRef = useRef(pending.length)
@@ -105,6 +121,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     if (demo) return
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
+      setStatementClosingDay(snap.data()?.statementClosingDay ?? null)
     })
   }, [user.uid])
 
@@ -115,20 +132,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   // newest posted date as the sync cutoff. The cutoff must span years, or a
   // sync from an older tab would re-fetch everything after that year's last
   // entry and duplicate rows that have no Plaid ID (Teller era, statement import).
-  const [allPlaidIds, setAllPlaidIds] = useState(new Set())
-  const [latestCardDate, setLatestCardDate] = useState('')
-  useEffect(() => {
-    if (demo) return
-    const q = query(
-      collection(db, 'users', user.uid, 'activities'),
-      where('type', '==', 'card_spend'),
-    )
-    return onSnapshot(q, snap => {
-      const docs = snap.docs.map(d => d.data())
-      setAllPlaidIds(new Set(docs.map(d => d.plaidTxId).filter(Boolean)))
-      setLatestCardDate(docs.map(d => d.date).filter(Boolean).sort().pop() || '')
-    })
-  }, [user.uid])
+  const cardCharges = allActivities.filter(a => a.type === 'card_spend')
+  const allPlaidIds = new Set(cardCharges.map(a => a.plaidTxId).filter(Boolean))
+  const latestCardDate = cardCharges.find(a => a.date)?.date || ''
 
   // Track all imported Flighty IDs across all years for deduplication
   const [allFlightyIds, setAllFlightyIds] = useState(new Set())
@@ -347,23 +353,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               </div>
               <TierProgress earnedPoints={earnedPoints} plannedPoints={plannedPoints} />
               {(() => {
-                const today = getToday()
-
-                const flightEarned = activities.filter(a => isFlight(a) && countsTowardStatus(a, today) && (a.date || '') <= today).reduce((s, a) => s + (a.statusPoints || 0), 0)
-                const flightPlanned = activities.filter(a => isFlight(a) && countsTowardStatus(a, today) && (a.date || '') > today).reduce((s, a) => s + (a.statusPoints || 0), 0)
-
-                const cardEarned = calculateCardSpendPoints(activities.filter(a => (a.date || '') <= today))
-                const cardPlanned = calculateCardSpendPoints(activities.filter(a => (a.date || '') > today))
-                  + calculateCardProjectionPoints(activities)
-
-                const miscEarned = activities.filter(a => a.type === 'misc' && (a.date || '') <= today).reduce((s, a) => s + (a.statusPoints || 0), 0)
-                const miscPlanned = activities.filter(a => a.type === 'misc' && (a.date || '') > today).reduce((s, a) => s + (a.statusPoints || 0), 0)
-
                 const rows = [
-                  { label: 'Flights', earned: flightEarned, planned: flightPlanned },
-                  { label: 'Card Spend', earned: cardEarned, planned: cardPlanned },
-                  { label: 'Miscellaneous', earned: miscEarned, planned: miscPlanned },
-                ].filter(r => r.earned > 0 || r.planned > 0)
+                  { label: 'Flights', ...statusBreakdown.flights },
+                  { label: 'Card Spend', ...statusBreakdown.card },
+                  { label: 'Miscellaneous', ...statusBreakdown.misc },
+                ].filter(r => r.earned !== 0 || r.planned !== 0)
 
                 if (rows.length === 0) return null
                 return (
@@ -489,7 +483,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Card spend */}
             <div data-tour="card">
-            <CardSpendSection activities={activities} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
+            <CardSpendSection cycles={cardCycles} cardCharges={cardCharges} closingDay={statementClosingDay} onClosingDayChange={saveStatementClosingDay} settingsError={statementSettingsError} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 

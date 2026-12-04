@@ -21,7 +21,7 @@ const STEPS = [
     title: 'Your status at a glance',
     body: ({ earnedPoints }) => {
       const next = getNextTier(earnedPoints)
-      return `You've earned ${earnedPoints.toLocaleString()} status points this year. The solid bar is points already earned; the striped part is trips you've booked but not flown yet.${next ? ` ${next.name} unlocks at ${next.points.toLocaleString()}.` : ''}`
+      return `You've earned ${earnedPoints.toLocaleString()} status points this year. The solid bar is points already earned; the striped part is planned points from flights, card spend, and other activity.${next ? ` ${next.name} unlocks at ${next.points.toLocaleString()}.` : ''}`
     },
   },
   {
@@ -69,7 +69,7 @@ const STEPS = [
   {
     targets: () => [tour('card')],
     title: 'Credit card spend',
-    body: () => 'Card spend earns 1 status point per $2, totaled by month. Signed-in users link their card through Plaid; try a simulated sync to pull in new transactions.',
+    body: () => 'Card spend earns 1 status point per $2, totaled by statement cycle. Signed-in users link their card through Plaid; try a simulated sync to pull in new transactions.',
     waitFor: 'cardSynced',
     hint: 'Click Sync to continue',
   },
@@ -78,7 +78,7 @@ const STEPS = [
     title: "That's the tour",
     body: ({ lastCardSync, totalPoints }) => `${
       lastCardSync?.count
-        ? `${lastCardSync.count} new transactions landed in this month's card spend (+${lastCardSync.points.toLocaleString()} SP), bringing you to ${totalPoints.toLocaleString()} with planned trips. `
+        ? `${lastCardSync.count} new transactions landed in your card spend (+${lastCardSync.points.toLocaleString()} SP), bringing you to ${totalPoints.toLocaleString()} with planned trips. `
         : ''
     }Keep exploring and change anything you like. Nothing here is saved.`,
     final: true,
