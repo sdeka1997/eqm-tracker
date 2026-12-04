@@ -14,24 +14,23 @@ function PointComparison({ alaska, tracker }) {
   )
 }
 
-function SpendEstimate({ label, estimate, alaska, rule }) {
-  const points = estimate?.rulePoints[rule]
-  const delta = points == null ? null : points - alaska
+function SpendEstimate({ label, points, alaska }) {
+  const delta = points - alaska
   return (
-    <div>
+    <dl className="mt-2 text-xs">
       <dt className="font-medium text-slate-700">{label}</dt>
       <dd className="text-slate-600">
-        {estimate ? <>{points.toLocaleString()} SP · {delta === 0
+        {points.toLocaleString()} SP · {delta === 0
           ? 'Matches Alaska'
-          : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}</> : 'No tracker charges for this period'}
+          : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}
       </dd>
-    </div>
+    </dl>
   )
 }
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
-function SpendExperiment({ label, estimate, alaska, rule }) {
+function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule }) {
   const [toggled, setToggled] = useState(() => new Set())
   const inPeriod = new Set(estimate.charges.map(charge => charge.id))
   const transactions = [...estimate.charges, ...estimate.nearby].sort((a, b) => b.date.localeCompare(a.date))
@@ -52,54 +51,63 @@ function SpendExperiment({ label, estimate, alaska, rule }) {
   }
 
   return (
-    <fieldset className="min-w-0 rounded-lg border border-slate-200 px-3 pb-2">
-      <legend className="px-1 text-xs font-semibold text-slate-800">{label}</legend>
-      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <p aria-live="polite" className="text-slate-700">
-          {included.length} of {transactions.length} included · {currency.format(spend)} · {points.toLocaleString()} SP · {delta === 0
-            ? 'Matches Alaska'
-            : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}
-        </p>
-        {toggled.size > 0 && (
-          <button type="button" onClick={() => setToggled(new Set())} className="font-medium text-alaska-blue hover:underline">Reset</button>
-        )}
-      </div>
-      <details className="mb-2 text-xs text-slate-600">
-        <summary className="cursor-pointer py-1 font-medium">Rounding estimates for selected transactions</summary>
-        <dl className="space-y-1 py-1">
-          {spendRules.map(rule => (
-            <div key={rule.id} className="flex justify-between gap-2">
-              <dt>{rule.label}</dt>
-              <dd className="shrink-0 tabular-nums">{rulePoints[rule.id].toLocaleString()} SP{rulePoints[rule.id] === alaska ? ' · Exact' : ''}</dd>
-            </div>
-          ))}
-        </dl>
-      </details>
-      <ul className="divide-y divide-slate-100">
-        {transactions.map(charge => {
-          const isIncluded = isSelected(charge)
-          const amount = charge.amount || 0
-          const toggledSpend = isIncluded ? spend - amount : spend + amount
-          const toggledPoints = calculateSpendRules([{ amount: toggledSpend }], estimate.carryIn).points[rule]
-          const impact = rule === 'transactionNearest' || rule === 'transactionDown'
-            ? calculateSpendRules([charge]).points[rule]
-            : (toggledPoints - points) * (isIncluded ? -1 : 1)
+    <>
+      <details>
+        <summary className="cursor-pointer text-sm font-medium text-slate-800">
+          {date} · {alaska.toLocaleString()} Alaska SP
+        </summary>
+        <p className="my-2 text-xs text-slate-500">Toggle transactions to test the gap. Nearby transactions start unchecked.</p>
+        <fieldset className="min-w-0 rounded-lg border border-slate-200 px-3 pb-2">
+          <legend className="px-1 text-xs font-semibold text-slate-800">{label}</legend>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <p aria-live="polite" className="text-slate-700">
+              {included.length} of {transactions.length} included · {currency.format(spend)} · {points.toLocaleString()} SP · {delta === 0
+                ? 'Matches Alaska'
+                : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}
+            </p>
+            {toggled.size > 0 && (
+              <button type="button" onClick={() => setToggled(new Set())} className="font-medium text-alaska-blue hover:underline">Reset</button>
+            )}
+          </div>
+          <details className="mb-2 text-xs text-slate-600">
+            <summary className="cursor-pointer py-1 font-medium">Rounding estimates for selected transactions</summary>
+            <dl className="space-y-1 py-1">
+              {spendRules.map(rule => (
+                <div key={rule.id} className="flex justify-between gap-2">
+                  <dt>{rule.label}</dt>
+                  <dd className="shrink-0 tabular-nums">{rulePoints[rule.id].toLocaleString()} SP{rulePoints[rule.id] === alaska ? ' · Exact' : ''}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+          <ul className="divide-y divide-slate-100">
+            {transactions.map(charge => {
+              const isIncluded = isSelected(charge)
+              const amount = charge.amount || 0
+              const toggledSpend = isIncluded ? spend - amount : spend + amount
+              const toggledPoints = calculateSpendRules([{ amount: toggledSpend }], estimate.carryIn).points[rule]
+              const impact = rule === 'transactionNearest' || rule === 'transactionDown'
+                ? calculateSpendRules([charge]).points[rule]
+                : (toggledPoints - points) * (isIncluded ? -1 : 1)
 
-          return (
-            <li key={charge.id}>
-              <label className="flex cursor-pointer items-center gap-2 py-2 text-xs text-slate-700">
-                <input type="checkbox" checked={isIncluded} onChange={() => toggleCharge(charge.id)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
-                <span className="min-w-0 flex-1 break-words">
-                  {charge.notes || 'Card transaction'}
-                  <span className="block text-slate-500">{charge.date}{!inPeriod.has(charge.id) && ' · Outside period'}</span>
-                </span>
-                <span className="shrink-0 tabular-nums">{impact > 0 ? '+' : ''}{impact.toLocaleString()} SP</span>
-              </label>
-            </li>
-          )
-        })}
-      </ul>
-    </fieldset>
+              return (
+                <li key={charge.id}>
+                  <label className="flex cursor-pointer items-center gap-2 py-2 text-xs text-slate-700">
+                    <input type="checkbox" checked={isIncluded} onChange={() => toggleCharge(charge.id)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
+                    <span className="min-w-0 flex-1 break-words">
+                      {charge.notes || 'Card transaction'}
+                      <span className="block text-slate-500">{charge.date}{!inPeriod.has(charge.id) && ' · Outside period'}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums">{impact > 0 ? '+' : ''}{impact.toLocaleString()} SP</span>
+                  </label>
+                </li>
+              )
+            })}
+          </ul>
+        </fieldset>
+      </details>
+      <SpendEstimate label={estimateLabel} points={points} alaska={alaska} />
+    </>
   )
 }
 
@@ -232,34 +240,29 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
                 {cardRows.map(row => (
                   <li key={row.id} className="p-3">
                     {row.spendComparison?.statement || row.spendComparison?.calendar ? (
-                      <>
-                        <details className="mt-2">
-                          <summary className="cursor-pointer text-sm font-medium text-slate-800">
-                            {row.date} · {row.points.toLocaleString()} Alaska SP
-                          </summary>
-                          {spendPeriods.map(({ id, label }) => {
-                            const estimate = row.spendComparison[id]
-                            return (
-                              <div key={id} hidden={spendPeriod !== id} className="mt-2">
-                                {estimate ? (
-                                  <>
-                                    <p className="mb-2 text-xs text-slate-500">Toggle transactions to test the gap. Nearby transactions start unchecked.</p>
-                                    <SpendExperiment key={estimate.close} label={`${label} transactions`} estimate={estimate} alaska={row.points} rule={spendRule} />
-                                  </>
-                                ) : <p className="text-xs text-slate-500">No tracker charges for this period.</p>}
-                              </div>
-                            )
-                          })}
-                        </details>
-                        <dl className="mt-2 text-xs">
-                          <SpendEstimate
-                            label={spendPeriod === 'statement' && row.spendComparison.statement ? `Closes ${row.spendComparison.statement.close}` : 'Tracker estimate'}
-                            estimate={row.spendComparison[spendPeriod]}
-                            alaska={row.points}
-                            rule={spendRule}
-                          />
-                        </dl>
-                      </>
+                      spendPeriods.map(({ id, label }) => {
+                        const estimate = row.spendComparison[id]
+                        return (
+                          <div key={id} hidden={spendPeriod !== id}>
+                            {estimate ? (
+                              <SpendExperiment
+                                key={estimate.close}
+                                label={`${label} transactions`}
+                                estimateLabel={id === 'statement' ? `Closes ${estimate.close}` : 'Tracker estimate'}
+                                estimate={estimate}
+                                date={row.date}
+                                alaska={row.points}
+                                rule={spendRule}
+                              />
+                            ) : (
+                              <>
+                                <h4 className="text-sm font-medium text-slate-800">{row.date} · {row.points.toLocaleString()} Alaska SP</h4>
+                                <p className="mt-1 text-xs text-slate-500">No tracker charges for this period.</p>
+                              </>
+                            )}
+                          </div>
+                        )
+                      })
                     ) : (
                       <>
                         <h4 className="text-sm font-medium text-slate-800">{row.date} · {row.points.toLocaleString()} Alaska SP</h4>
