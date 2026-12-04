@@ -168,6 +168,8 @@ export function getStatementClose(date, closingDay) {
   return date <= close ? close : closeForMonth(month)
 }
 
+export const roundCardSpendPoints = spend => Math.round(spend / 2)
+
 export function summarizeCardCycle(items, close, today = getToday()) {
   let spend = 0
   let projected = 0
@@ -182,8 +184,8 @@ export function summarizeCardCycle(items, close, today = getToday()) {
       if ((a.date || '') <= today) earnedBonus += points
     }
   }
-  const points = Math.round((spend + projected) / 2) + bonus
-  const earned = earnedBonus + (close <= today ? Math.round(spend / 2) : 0)
+  const points = roundCardSpendPoints(spend + projected) + bonus
+  const earned = earnedBonus + (close <= today ? roundCardSpendPoints(spend) : 0)
   return { spend: spend + projected, points, earned, planned: points - earned }
 }
 

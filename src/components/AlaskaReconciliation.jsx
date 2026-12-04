@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { compareAlaskaActivity, parseAlaskaActivity } from '../utils/alaskaReconciliation'
-import { summarizeCardCycle } from '../utils/calculations'
+import { roundCardSpendPoints, summarizeCardCycle } from '../utils/calculations'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -59,18 +59,26 @@ function SpendExperiment({ label, estimate, alaska }) {
         )}
       </div>
       <ul className="divide-y divide-slate-100">
-        {estimate.charges.map(charge => (
-          <li key={charge.id}>
-            <label className="flex cursor-pointer items-center gap-2 py-2 text-xs text-slate-700">
-              <input type="checkbox" checked={!excluded.has(charge.id)} onChange={() => toggleCharge(charge.id)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
-              <span className="min-w-0 flex-1 break-words">
-                {charge.notes || 'Card transaction'}
-                <span className="block text-slate-500">{charge.date}</span>
-              </span>
-              <span className="shrink-0 tabular-nums">{currency.format(charge.amount || 0)}</span>
-            </label>
-          </li>
-        ))}
+        {estimate.charges.map(charge => {
+          const isIncluded = !excluded.has(charge.id)
+          const amount = charge.amount || 0
+          const impact = isIncluded
+            ? points - roundCardSpendPoints(spend - amount)
+            : roundCardSpendPoints(spend + amount) - points
+
+          return (
+            <li key={charge.id}>
+              <label className="flex cursor-pointer items-center gap-2 py-2 text-xs text-slate-700">
+                <input type="checkbox" checked={isIncluded} onChange={() => toggleCharge(charge.id)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
+                <span className="min-w-0 flex-1 break-words">
+                  {charge.notes || 'Card transaction'}
+                  <span className="block text-slate-500">{charge.date}</span>
+                </span>
+                <span className="shrink-0 tabular-nums">{impact > 0 ? '+' : ''}{impact.toLocaleString()} SP</span>
+              </label>
+            </li>
+          )
+        })}
       </ul>
     </fieldset>
   )
