@@ -76,10 +76,16 @@ function SpendExperiment({ label, estimate, alaska }) {
   )
 }
 
+const spendPeriods = [
+  { id: 'statement', label: 'Statement cycle' },
+  { id: 'calendar', label: 'Calendar month' },
+]
+
 export default function AlaskaReconciliation({ activities, closingDay }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
+  const [spendPeriod, setSpendPeriod] = useState('statement')
 
   async function readFile(event) {
     const file = event.target.files[0]
@@ -144,7 +150,20 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
           {cardRows.length > 0 && (
             <section aria-label="Card spend comparison">
               <h3 className="text-sm font-semibold text-slate-800">Card spend comparison</h3>
-              <p className="mt-1 text-xs text-slate-500">Open a month to test which transactions could explain the gap. The statement cycle and calendar month are compared independently.</p>
+              <div role="group" aria-label="Card spend period" className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
+                {spendPeriods.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={spendPeriod === id}
+                    onClick={() => setSpendPeriod(id)}
+                    className={`rounded-md px-2 py-2 text-xs font-semibold focus-visible:ring-2 focus-visible:ring-alaska-blue ${spendPeriod === id ? 'bg-white text-alaska-navy shadow-sm' : 'text-slate-600 hover:bg-slate-200'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-slate-500">Open a month to see which transactions could explain the gap.</p>
               <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
                 {cardRows.map(row => (
                   <li key={row.id} className="p-3">
@@ -154,15 +173,26 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
                           <summary className="cursor-pointer text-sm font-medium text-slate-800">
                             {row.date} · {row.points.toLocaleString()} Alaska SP
                           </summary>
-                          <p className="mt-3 text-xs text-slate-500">Uncheck a transaction to see how excluding it changes the gap. These adjustments are temporary.</p>
-                          <div className="mt-2 grid items-start gap-2 sm:grid-cols-2">
-                            {row.spendComparison.statement && <SpendExperiment key={row.spendComparison.statement.close} label="Statement cycle transactions" estimate={row.spendComparison.statement} alaska={row.points} />}
-                            {row.spendComparison.calendar && <SpendExperiment label="Calendar month transactions" estimate={row.spendComparison.calendar} alaska={row.points} />}
-                          </div>
+                          {spendPeriods.map(({ id, label }) => {
+                            const estimate = row.spendComparison[id]
+                            return (
+                              <div key={id} hidden={spendPeriod !== id} className="mt-2">
+                                {estimate ? (
+                                  <>
+                                    <p className="mb-2 text-xs text-slate-500">Uncheck transactions to test the gap. Changes are temporary.</p>
+                                    <SpendExperiment key={estimate.close} label={`${label} transactions`} estimate={estimate} alaska={row.points} />
+                                  </>
+                                ) : <p className="text-xs text-slate-500">No tracker charges for this period.</p>}
+                              </div>
+                            )
+                          })}
                         </details>
-                        <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-                          <SpendEstimate label={`Statement cycle${row.spendComparison.statement ? ` · closes ${row.spendComparison.statement.close}` : ''}`} estimate={row.spendComparison.statement} alaska={row.points} />
-                          <SpendEstimate label="Calendar month" estimate={row.spendComparison.calendar} alaska={row.points} />
+                        <dl className="mt-2 text-xs">
+                          <SpendEstimate
+                            label={spendPeriod === 'statement' && row.spendComparison.statement ? `Closes ${row.spendComparison.statement.close}` : 'Tracker estimate'}
+                            estimate={row.spendComparison[spendPeriod]}
+                            alaska={row.points}
+                          />
                         </dl>
                       </>
                     ) : (
