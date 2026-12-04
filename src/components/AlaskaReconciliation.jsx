@@ -13,6 +13,20 @@ function PointComparison({ alaska, tracker }) {
   )
 }
 
+function SpendEstimate({ label, estimate, alaska }) {
+  const delta = estimate ? estimate.points - alaska : null
+  return (
+    <div>
+      <dt className="font-medium text-slate-700">{label}</dt>
+      <dd className="text-slate-600">
+        {estimate ? <>{estimate.points.toLocaleString()} SP · {delta === 0
+          ? 'Matches Alaska'
+          : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}</> : 'No tracker charges for this period'}
+      </dd>
+    </div>
+  )
+}
+
 export default function AlaskaReconciliation({ activities, closingDay }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
@@ -80,14 +94,34 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
               </p>
             )}
           </div>
+          {cardRows.length > 0 && (
+            <section aria-label="Card spend comparison">
+              <h3 className="text-sm font-semibold text-slate-800">Card spend comparison</h3>
+              <p className="mt-1 text-xs text-slate-500">A month-end Alaska credit is compared with two tracker estimates for the same month. These estimates are separate from confirmed matches.</p>
+              <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
+                {cardRows.map(row => (
+                  <li key={row.id} className="p-3">
+                    <h4 className="text-sm font-medium text-slate-800">{row.date} · {row.points.toLocaleString()} Alaska SP</h4>
+                    {row.spendComparison ? (
+                      <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+                        <SpendEstimate label={`Statement cycle${row.spendComparison.statement ? ` · closes ${row.spendComparison.statement.close}` : ''}`} estimate={row.spendComparison.statement} alaska={row.points} />
+                        <SpendEstimate label="Calendar month" estimate={row.spendComparison.calendar} alaska={row.points} />
+                      </dl>
+                    ) : <p className="mt-1 text-xs text-slate-500">No automatic comparison for this credit.</p>}
+                    {row.trackerPoints !== null && <PointComparison alaska={row.points} tracker={row.trackerPoints} />}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {comparison.rows.length === 0 && <p className="text-sm text-slate-600">No activity in this export could be compared.</p>}
-          {comparison.rows.length > 0 && (
+          {comparison.rows.some(row => row.kind !== 'card') && (
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-100">
-              {comparison.rows.map(row => (
+              {comparison.rows.filter(row => row.kind !== 'card').map(row => (
                 <li key={row.id} className="p-3">
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="min-w-0 break-words text-sm font-medium text-slate-800">{row.label}</span>
-                    <span className={`shrink-0 text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-amber-700'}`}>{row.result === 'Choose statement' ? 'Statement unconfirmed' : row.result}</span>
+                    <span className={`shrink-0 text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-amber-700'}`}>{row.result}</span>
                   </div>
                   <p className="text-xs text-slate-500">{row.date} · {row.status}</p>
                   <PointComparison alaska={row.points} tracker={row.trackerPoints} />
