@@ -522,7 +522,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             </div>
             <div className="p-5">
               {modal === 'reconciliation' && (
-                <AlaskaReconciliation activities={allActivities} closingDay={statementClosingDay} />
+                <AlaskaReconciliation activities={allActivities} closingDay={statementClosingDay} year={year} />
               )}
               {modal === 'flight' && (
                 <FlightForm

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { compareAlaskaActivity, parseAlaskaActivity } from '../utils/alaskaReconciliation'
+import { calculateSpendRules, compareAlaskaActivity, parseAlaskaActivity, scoreSpendRules, spendRules } from '../utils/alaskaReconciliation'
 import { roundCardSpendPoints, summarizeCardCycle } from '../utils/calculations'
 
 function PointComparison({ alaska, tracker }) {
@@ -38,6 +38,7 @@ function SpendExperiment({ label, estimate, alaska }) {
   const included = transactions.filter(isSelected)
   const { spend, points } = summarizeCardCycle(included, estimate.close)
   const delta = points - alaska
+  const rulePoints = calculateSpendRules(included, estimate.carryIn).points
 
   function toggleCharge(id) {
     setToggled(previous => {
@@ -61,6 +62,17 @@ function SpendExperiment({ label, estimate, alaska }) {
           <button type="button" onClick={() => setToggled(new Set())} className="font-medium text-alaska-blue hover:underline">Reset</button>
         )}
       </div>
+      <details className="mb-2 text-xs text-slate-600">
+        <summary className="cursor-pointer py-1 font-medium">Rounding estimates for selected transactions</summary>
+        <dl className="space-y-1 py-1">
+          {spendRules.map(rule => (
+            <div key={rule.id} className="flex justify-between gap-2">
+              <dt>{rule.label}</dt>
+              <dd className="shrink-0 tabular-nums">{rulePoints[rule.id].toLocaleString()} SP{rulePoints[rule.id] === alaska ? ' · Exact' : ''}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
       <ul className="divide-y divide-slate-100">
         {transactions.map(charge => {
           const isIncluded = isSelected(charge)
@@ -92,7 +104,7 @@ const spendPeriods = [
   { id: 'calendar', label: 'Calendar month' },
 ]
 
-export default function AlaskaReconciliation({ activities, closingDay }) {
+export default function AlaskaReconciliation({ activities, closingDay, year }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
@@ -116,9 +128,16 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
     }
   }
 
-  const comparison = report ? compareAlaskaActivity(report, activities, { closingDay }) : null
-
+  const yearStart = `${year}-01-01`
+  const yearEnd = `${year}-12-31`
+  const scopedReport = report && report.start <= yearEnd && report.end >= yearStart ? {
+    start: report.start < yearStart ? yearStart : report.start,
+    end: report.end > yearEnd ? yearEnd : report.end,
+    rows: report.rows.filter(row => row.date.startsWith(`${year}-`)),
+  } : null
+  const comparison = scopedReport ? compareAlaskaActivity(scopedReport, activities, { closingDay }) : null
   const cardRows = comparison?.rows.filter(row => row.kind === 'card') || []
+  const score = scoreSpendRules(cardRows)
 
   return (
     <div className="space-y-4">
@@ -130,13 +149,14 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
       <p className="text-xs text-slate-500">The file is read in this browser. The comparison uses the dates present in your export.</p>
       {reading && <p role="status" className="text-sm text-slate-500">Reading activity…</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {report && !scopedReport && <p className="text-sm text-slate-600">This file has no activity in {year}. Change the dashboard year to compare a different year.</p>}
       {comparison && (
         <div className="space-y-4">
           <div className="rounded-xl bg-slate-50 p-3">
             <h3 className="mb-1 font-semibold text-slate-800">Reconciliation findings</h3>
-            <div className="text-sm font-semibold text-slate-800">{report.start} to {report.end}</div>
+            <div className="text-sm font-semibold text-slate-800">{scopedReport.start} to {scopedReport.end}</div>
             <p className="mt-1 text-xs text-slate-500">
-              {comparison.totals.alaska.toLocaleString()} Alaska SP in this file
+              {comparison.totals.alaska.toLocaleString()} Alaska SP in this file for {year}
             </p>
             {comparison.totals.compared > 0 && (
               <p className="mt-1 text-xs text-slate-700">
@@ -161,6 +181,24 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
           {cardRows.length > 0 && (
             <section aria-label="Card spend comparison">
               <h3 className="text-sm font-semibold text-slate-800">Card spend comparison</h3>
+              {score.count > 0 && (
+                <div className="mt-2 rounded-lg border border-slate-200 p-3">
+                  <h4 className="text-sm font-semibold text-slate-800">Which rule fits Alaska?</h4>
+                  <p className="mt-1 text-xs text-slate-500">Exact matches out of {score.count} months with positive Alaska credits and tracker charges in both periods. Scores use the original transactions. Carry starts at zero in January.</p>
+                  <table className="mt-2 w-full text-left text-xs text-slate-700">
+                    <thead><tr><th scope="col" className="py-1">Rule</th><th scope="col">Statement</th><th scope="col">Calendar</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {score.rules.map(rule => (
+                        <tr key={rule.id}>
+                          <th scope="row" className="py-1 font-medium">{rule.label}</th>
+                          <td>{rule.scores.statement.matches} / {score.count} <span className="block text-slate-500">{rule.scores.statement.error.toLocaleString()} SP off</span></td>
+                          <td>{rule.scores.calendar.matches} / {score.count} <span className="block text-slate-500">{rule.scores.calendar.error.toLocaleString()} SP off</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               <div role="group" aria-label="Card spend period" className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
                 {spendPeriods.map(({ id, label }) => (
                   <button
