@@ -100,7 +100,7 @@ export function parseAlaskaActivity(text) {
     (row.status.toLowerCase() === 'credited' && (row.key || row.kind === 'card' || row.kind === 'bonus'))) }
 }
 
-export function compareAlaskaActivity(report, activities, { closingDay, statementMatches = {}, today = getToday() } = {}) {
+export function compareAlaskaActivity(report, activities, { closingDay, today = getToday() } = {}) {
   const years = new Set()
   for (const row of report.rows) {
     if (row.kind !== 'card') continue
@@ -124,7 +124,6 @@ export function compareAlaskaActivity(report, activities, { closingDay, statemen
     const month = row.date.slice(0, 7)
     cardCreditsByMonth.set(month, (cardCreditsByMonth.get(month) || 0) + 1)
   }
-  const usedStatements = new Set()
   const flights = activities.filter(a => isFlight(a) && !isManualFlight(a) &&
     countsTowardStatus(a, today) && a.date <= today &&
     a.date >= report.start && a.date <= report.end)
@@ -150,16 +149,11 @@ export function compareAlaskaActivity(report, activities, { closingDay, statemen
     const candidates = byKey.get(row.key) || []
     const duplicate = candidates.length > 1 || alaskaCounts.get(row.key) > 1
     const flight = !duplicate ? candidates[0] : undefined
-    const statement = row.kind === 'card' && statements.find(item =>
-      item.close === statementMatches[row.id] && item.close <= row.date && !usedStatements.has(item.close))
-    if (statement) usedStatements.add(statement.close)
-
     const bonusCandidates = row.kind === 'bonus' ? bonuses.get(row.date) || [] : []
     const bonus = bonusCandidates.length === 1 && alaskaBonusCounts.get(row.date) === 1 ? bonusCandidates[0] : undefined
     const matchedActivity = flight || bonus
-    const trackerPoints = statement ? statement.points : matchedActivity ? matchedActivity.statusPoints || 0 : null
+    const trackerPoints = matchedActivity ? matchedActivity.statusPoints || 0 : null
     const result = trackerPoints !== null ? (trackerPoints === row.points ? 'Match' : 'Points differ')
-      : row.kind === 'card' ? 'Choose statement'
       : !row.key || duplicate ? 'Needs review' : 'Alaska only'
     const month = row.date.slice(0, 7)
     const canComparePeriods = row.kind === 'card' && row.date === getStatementClose(row.date, null) &&
@@ -168,7 +162,7 @@ export function compareAlaskaActivity(report, activities, { closingDay, statemen
       statement: statements.find(period => period.close.startsWith(month)),
       calendar: calendarMonths.get(row.date),
     } : null
-    return { ...row, trackerPoints, statementClose: statement ? statement.close : '', result, spendComparison }
+    return { ...row, trackerPoints, result, spendComparison }
   }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review' ||
     (row.kind === 'card' && (row.spendComparison?.calendar || statements.some(item => item.close <= row.date))))
   const trackerOnly = flights.filter(flight => {
@@ -179,6 +173,7 @@ export function compareAlaskaActivity(report, activities, { closingDay, statemen
   const totals = { alaska: 0, compared: 0, difference: 0, unresolved: 0, unresolvedPoints: 0 }
   for (const row of rows) {
     totals.alaska += row.points
+    if (row.kind === 'card') continue
     if (row.trackerPoints === null) {
       totals.unresolved++
       totals.unresolvedPoints += row.points
@@ -187,5 +182,5 @@ export function compareAlaskaActivity(report, activities, { closingDay, statemen
       totals.difference += row.trackerPoints - row.points
     }
   }
-  return { rows, trackerOnly, statements, totals }
+  return { rows, trackerOnly, totals }
 }
