@@ -40,6 +40,8 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
 
   const comparison = report ? compareAlaskaActivity(report, activities, { closingDay, statementMatches }) : null
 
+  const cardRows = comparison?.rows.filter(row => row.kind === 'card') || []
+
   return (
     <div className="space-y-4">
       <label className="block space-y-2 text-sm text-slate-700">
@@ -53,14 +55,24 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
       {comparison && (
         <div className="space-y-4">
           <div className="rounded-xl bg-slate-50 p-3">
+            <h3 className="mb-1 font-semibold text-slate-800">Reconciliation findings</h3>
             <div className="text-sm font-semibold text-slate-800">{report.start} to {report.end}</div>
             <p className="mt-1 text-xs text-slate-500">
               {comparison.totals.alaska.toLocaleString()} Alaska SP in this file
             </p>
             {comparison.totals.compared > 0 && (
               <p className="mt-1 text-xs text-slate-700">
-                {comparison.totals.compared} compared · Tracker difference {comparison.totals.difference > 0 ? '+' : ''}{comparison.totals.difference.toLocaleString()} SP
+                {comparison.totals.compared} compared · {comparison.rows.filter(row => row.result === 'Points differ').length} with different points.
+                {' '}{comparison.totals.difference === 0
+                  ? 'No net point difference across matches.'
+                  : `Tracker has ${Math.abs(comparison.totals.difference).toLocaleString()} SP ${comparison.totals.difference > 0 ? 'more' : 'fewer'} across matches.`}
               </p>
+            )}
+            {comparison.totals.compared === 0 && (
+              <p className="mt-1 text-xs text-slate-700">No confirmed matches in this export.</p>
+            )}
+            {comparison.trackerOnly.length > 0 && (
+              <p className="mt-1 text-xs text-slate-700">{comparison.trackerOnly.length} tracker flights without an exact CSV match.</p>
             )}
             {comparison.totals.unresolved > 0 && (
               <p className="mt-1 text-xs text-amber-800">
@@ -71,37 +83,16 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
           {comparison.rows.length === 0 && <p className="text-sm text-slate-600">No activity in this export could be compared.</p>}
           {comparison.rows.length > 0 && (
             <ul className="divide-y divide-slate-100 rounded-xl border border-slate-100">
-              {comparison.rows.map(row => {
-                const statements = comparison.statements.filter(item => item.close <= row.date)
-                return (
-                  <li key={row.id} className="p-3">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <span className="min-w-0 break-words text-sm font-medium text-slate-800">{row.label}</span>
-                      <span className={`shrink-0 text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-amber-700'}`}>{row.result}</span>
-                    </div>
-                    <p className="text-xs text-slate-500">{row.date} · {row.status}</p>
-                    <PointComparison alaska={row.points} tracker={row.trackerPoints} />
-                    {row.kind === 'card' && (
-                      <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                        Tracker statement
-                        <select
-                          className="rounded-lg border border-slate-200 px-2 py-1"
-                          value={row.statementClose}
-                          onChange={e => setStatementMatches(matches => ({ ...matches, [row.id]: e.target.value }))}
-                        >
-                          <option value="">Select a statement</option>
-                          {statements.map(item => (
-                            <option key={item.close} value={item.close} disabled={Object.entries(statementMatches).some(([id, close]) => id !== String(row.id) && close === item.close)}>
-                              {item.close} · {item.points.toLocaleString()} SP
-                            </option>
-                          ))}
-                        </select>
-                        {statements.length === 0 && <span>No eligible closed tracker statements.</span>}
-                      </label>
-                    )}
-                  </li>
-                )
-              })}
+              {comparison.rows.map(row => (
+                <li key={row.id} className="p-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 break-words text-sm font-medium text-slate-800">{row.label}</span>
+                    <span className={`shrink-0 text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-amber-700'}`}>{row.result === 'Choose statement' ? 'Statement unconfirmed' : row.result}</span>
+                  </div>
+                  <p className="text-xs text-slate-500">{row.date} · {row.status}</p>
+                  <PointComparison alaska={row.points} tracker={row.trackerPoints} />
+                </li>
+              ))}
             </ul>
           )}
           {comparison.trackerOnly.length > 0 && (
@@ -117,6 +108,37 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
                 ))}
               </ul>
             </div>
+          )}
+          {cardRows.length > 0 && (
+            <details className="rounded-xl border border-slate-200 p-3">
+              <summary className="cursor-pointer text-sm font-semibold text-slate-800">Review card credits (optional)</summary>
+              <p className="mt-2 text-xs text-slate-600">Alaska lists credit dates. Select a tracker statement if you know which period a credit covers.</p>
+              <ul className="mt-2 divide-y divide-slate-100">
+                {cardRows.map(row => {
+                  const statements = comparison.statements.filter(item => item.close <= row.date)
+                  return (
+                    <li key={row.id} className="py-2">
+                      <label className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                        {row.date} · {row.points.toLocaleString()} Alaska SP
+                        <select
+                          className="rounded-lg border border-slate-200 px-2 py-1"
+                          value={row.statementClose}
+                          onChange={e => setStatementMatches(matches => ({ ...matches, [row.id]: e.target.value }))}
+                          disabled={statements.length === 0}
+                        >
+                          <option value="">{statements.length ? 'Select tracker statement' : 'No eligible statements'}</option>
+                          {statements.map(item => (
+                            <option key={item.close} value={item.close} disabled={Object.entries(statementMatches).some(([id, close]) => id !== String(row.id) && close === item.close)}>
+                              {item.close} · {item.points.toLocaleString()} SP
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </li>
+                  )
+                })}
+              </ul>
+            </details>
           )}
         </div>
       )}
