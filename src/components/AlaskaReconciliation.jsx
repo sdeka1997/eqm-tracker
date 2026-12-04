@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { compareAlaskaActivity, parseAlaskaActivity } from '../utils/alaskaReconciliation'
+import { summarizeCardCycle } from '../utils/calculations'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -27,11 +28,58 @@ function SpendEstimate({ label, estimate, alaska }) {
   )
 }
 
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
+function SpendExperiment({ label, estimate, alaska }) {
+  const [excluded, setExcluded] = useState(() => new Set())
+  const included = estimate.charges.filter(charge => !excluded.has(charge.id))
+  const { spend, points } = summarizeCardCycle(included, estimate.close)
+  const delta = points - alaska
+
+  function toggleCharge(id) {
+    setExcluded(previous => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  return (
+    <fieldset className="min-w-0 rounded-lg border border-slate-200 px-3 pb-2">
+      <legend className="px-1 text-xs font-semibold text-slate-800">{label}</legend>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <p aria-live="polite" className="text-slate-700">
+          {included.length} of {estimate.charges.length} included · {currency.format(spend)} · {points.toLocaleString()} SP · {delta === 0
+            ? 'Matches Alaska'
+            : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}
+        </p>
+        {included.length !== estimate.charges.length && (
+          <button type="button" onClick={() => setExcluded(new Set())} className="font-medium text-alaska-blue hover:underline">Reset</button>
+        )}
+      </div>
+      <ul className="divide-y divide-slate-100">
+        {estimate.charges.map(charge => (
+          <li key={charge.id}>
+            <label className="flex cursor-pointer items-center gap-2 py-2 text-xs text-slate-700">
+              <input type="checkbox" checked={!excluded.has(charge.id)} onChange={() => toggleCharge(charge.id)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
+              <span className="min-w-0 flex-1 break-words">
+                {charge.notes || 'Card transaction'}
+                <span className="block text-slate-500">{charge.date}</span>
+              </span>
+              <span className="shrink-0 tabular-nums">{currency.format(charge.amount || 0)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+  )
+}
+
 export default function AlaskaReconciliation({ activities, closingDay }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
-  const [statementMatches, setStatementMatches] = useState({})
 
   async function readFile(event) {
     const file = event.target.files[0]
@@ -39,7 +87,6 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
     event.target.value = ''
     setReport(null)
     setError('')
-    setStatementMatches({})
     setReading(true)
     try {
       if (file.size > 5 * 1024 * 1024) throw new Error('Choose an Alaska CSV smaller than 5 MB.')
@@ -52,7 +99,7 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
     }
   }
 
-  const comparison = report ? compareAlaskaActivity(report, activities, { closingDay, statementMatches }) : null
+  const comparison = report ? compareAlaskaActivity(report, activities, { closingDay }) : null
 
   const cardRows = comparison?.rows.filter(row => row.kind === 'card') || []
 
@@ -83,32 +130,47 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
               </p>
             )}
             {comparison.totals.compared === 0 && (
-              <p className="mt-1 text-xs text-slate-700">No confirmed matches in this export.</p>
+              <p className="mt-1 text-xs text-slate-700">No confirmed flight or anniversary-bonus matches.</p>
             )}
             {comparison.trackerOnly.length > 0 && (
               <p className="mt-1 text-xs text-slate-700">{comparison.trackerOnly.length} tracker flights without an exact CSV match.</p>
             )}
             {comparison.totals.unresolved > 0 && (
               <p className="mt-1 text-xs text-amber-800">
-                {comparison.totals.unresolved} Alaska entries still unresolved · {comparison.totals.unresolvedPoints.toLocaleString()} SP
+                {comparison.totals.unresolved} other Alaska entries unresolved · {comparison.totals.unresolvedPoints.toLocaleString()} SP
               </p>
             )}
           </div>
           {cardRows.length > 0 && (
             <section aria-label="Card spend comparison">
               <h3 className="text-sm font-semibold text-slate-800">Card spend comparison</h3>
-              <p className="mt-1 text-xs text-slate-500">A month-end Alaska credit is compared with two tracker estimates for the same month. These estimates are separate from confirmed matches.</p>
+              <p className="mt-1 text-xs text-slate-500">Open a month to test which transactions could explain the gap. The statement cycle and calendar month are compared independently.</p>
               <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
                 {cardRows.map(row => (
                   <li key={row.id} className="p-3">
-                    <h4 className="text-sm font-medium text-slate-800">{row.date} · {row.points.toLocaleString()} Alaska SP</h4>
-                    {row.spendComparison ? (
-                      <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-                        <SpendEstimate label={`Statement cycle${row.spendComparison.statement ? ` · closes ${row.spendComparison.statement.close}` : ''}`} estimate={row.spendComparison.statement} alaska={row.points} />
-                        <SpendEstimate label="Calendar month" estimate={row.spendComparison.calendar} alaska={row.points} />
-                      </dl>
-                    ) : <p className="mt-1 text-xs text-slate-500">No automatic comparison for this credit.</p>}
-                    {row.trackerPoints !== null && <PointComparison alaska={row.points} tracker={row.trackerPoints} />}
+                    {row.spendComparison?.statement || row.spendComparison?.calendar ? (
+                      <>
+                        <details className="mt-2">
+                          <summary className="cursor-pointer text-sm font-medium text-slate-800">
+                            {row.date} · {row.points.toLocaleString()} Alaska SP
+                          </summary>
+                          <p className="mt-3 text-xs text-slate-500">Uncheck a transaction to see how excluding it changes the gap. These adjustments are temporary.</p>
+                          <div className="mt-2 grid items-start gap-2 sm:grid-cols-2">
+                            {row.spendComparison.statement && <SpendExperiment key={row.spendComparison.statement.close} label="Statement cycle transactions" estimate={row.spendComparison.statement} alaska={row.points} />}
+                            {row.spendComparison.calendar && <SpendExperiment label="Calendar month transactions" estimate={row.spendComparison.calendar} alaska={row.points} />}
+                          </div>
+                        </details>
+                        <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+                          <SpendEstimate label={`Statement cycle${row.spendComparison.statement ? ` · closes ${row.spendComparison.statement.close}` : ''}`} estimate={row.spendComparison.statement} alaska={row.points} />
+                          <SpendEstimate label="Calendar month" estimate={row.spendComparison.calendar} alaska={row.points} />
+                        </dl>
+                      </>
+                    ) : (
+                      <>
+                        <h4 className="text-sm font-medium text-slate-800">{row.date} · {row.points.toLocaleString()} Alaska SP</h4>
+                        <p className="mt-1 text-xs text-slate-500">No automatic comparison for this credit.</p>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -142,37 +204,6 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
                 ))}
               </ul>
             </div>
-          )}
-          {cardRows.length > 0 && (
-            <details className="rounded-xl border border-slate-200 p-3">
-              <summary className="cursor-pointer text-sm font-semibold text-slate-800">Review card credits (optional)</summary>
-              <p className="mt-2 text-xs text-slate-600">Alaska lists credit dates. Select a tracker statement if you know which period a credit covers.</p>
-              <ul className="mt-2 divide-y divide-slate-100">
-                {cardRows.map(row => {
-                  const statements = comparison.statements.filter(item => item.close <= row.date)
-                  return (
-                    <li key={row.id} className="py-2">
-                      <label className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
-                        {row.date} · {row.points.toLocaleString()} Alaska SP
-                        <select
-                          className="rounded-lg border border-slate-200 px-2 py-1"
-                          value={row.statementClose}
-                          onChange={e => setStatementMatches(matches => ({ ...matches, [row.id]: e.target.value }))}
-                          disabled={statements.length === 0}
-                        >
-                          <option value="">{statements.length ? 'Select tracker statement' : 'No eligible statements'}</option>
-                          {statements.map(item => (
-                            <option key={item.close} value={item.close} disabled={Object.entries(statementMatches).some(([id, close]) => id !== String(row.id) && close === item.close)}>
-                              {item.close} · {item.points.toLocaleString()} SP
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </li>
-                  )
-                })}
-              </ul>
-            </details>
           )}
         </div>
       )}
