@@ -1,4 +1,4 @@
-import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardCycles, summarizeCardCycle } from './calculations.js'
+import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardCycles, getStatementClose, summarizeCardCycle } from './calculations.js'
 
 const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
 const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
@@ -108,13 +108,22 @@ export function compareAlaskaActivity(report, activities, { closingDay, statemen
     years.add(year - 1)
     years.add(year)
   }
-  const statements = [...years].flatMap(year => getCardCycles(activities, year, closingDay))
-    .flatMap(cycle => {
-      const charges = cycle.items.filter(item => item.type === 'card_spend')
-      if (!charges.length || !cycle.close || cycle.close > today) return []
-      return [{ close: cycle.close, points: summarizeCardCycle(charges, cycle.close, today).earned }]
-    })
-    .sort((a, b) => b.close.localeCompare(a.close))
+  const charges = activities.filter(item => item.type === 'card_spend')
+  function closedPeriods(day) {
+    return [...years].flatMap(year => getCardCycles(charges, year, day))
+      .filter(cycle => cycle.close && cycle.close <= today)
+      .map(cycle => ({ close: cycle.close, points: summarizeCardCycle(cycle.items, cycle.close, today).earned }))
+      .sort((a, b) => b.close.localeCompare(a.close))
+  }
+
+  const statements = closedPeriods(closingDay)
+  const calendarMonths = new Map(closedPeriods(null).map(period => [period.close, period]))
+  const cardCreditsByMonth = new Map()
+  for (const row of report.rows) {
+    if (row.kind !== 'card') continue
+    const month = row.date.slice(0, 7)
+    cardCreditsByMonth.set(month, (cardCreditsByMonth.get(month) || 0) + 1)
+  }
   const usedStatements = new Set()
   const flights = activities.filter(a => isFlight(a) && !isManualFlight(a) &&
     countsTowardStatus(a, today) && a.date <= today &&
@@ -152,9 +161,16 @@ export function compareAlaskaActivity(report, activities, { closingDay, statemen
     const result = trackerPoints !== null ? (trackerPoints === row.points ? 'Match' : 'Points differ')
       : row.kind === 'card' ? 'Choose statement'
       : !row.key || duplicate ? 'Needs review' : 'Alaska only'
-    return { ...row, trackerPoints, statementClose: statement ? statement.close : '', result }
+    const month = row.date.slice(0, 7)
+    const canComparePeriods = row.kind === 'card' && row.date === getStatementClose(row.date, null) &&
+      cardCreditsByMonth.get(month) === 1
+    const spendComparison = canComparePeriods ? {
+      statement: statements.find(period => period.close.startsWith(month)),
+      calendar: calendarMonths.get(row.date),
+    } : null
+    return { ...row, trackerPoints, statementClose: statement ? statement.close : '', result, spendComparison }
   }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review' ||
-    (row.kind === 'card' && statements.some(item => item.close <= row.date)))
+    (row.kind === 'card' && (row.spendComparison?.calendar || statements.some(item => item.close <= row.date))))
   const trackerOnly = flights.filter(flight => {
     if (!flight.statusPoints) return false
     const key = flightKey(flight.date, flight.flightNumber, flight.origin, flight.destination)
