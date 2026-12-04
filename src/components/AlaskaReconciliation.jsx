@@ -34,6 +34,7 @@ function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule, o
   const inPeriod = new Set(estimate.charges.map(charge => charge.id))
   const transactions = [...estimate.charges, ...estimate.nearby].sort((a, b) => b.date.localeCompare(a.date))
   const isSelected = charge => owners.get(charge.id) === estimate.close
+  const unassignedCount = transactions.filter(charge => owners.get(charge.id) == null).length
   const included = transactions.filter(isSelected)
   const { spend } = summarizeCardCycle(included, estimate.close)
   const rulePoints = calculateSpendRules(included, carryIn).points
@@ -45,6 +46,11 @@ function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule, o
       <details>
         <summary className="cursor-pointer text-sm font-medium text-slate-800">
           {date} · {alaska.toLocaleString()} Alaska SP
+          {unassignedCount > 0 && (
+            <span className="ml-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+              {unassignedCount} unassigned
+            </span>
+          )}
         </summary>
         <p className="my-2 text-xs text-slate-500">To move a transaction, uncheck it in its current period first.</p>
         <fieldset className="min-w-0 rounded-lg border border-slate-200 px-3 pb-2">
@@ -80,8 +86,8 @@ function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule, o
                 : (toggledPoints - points) * (isIncluded ? -1 : 1)
 
               return (
-                <li key={charge.id}>
-                  <label className="flex cursor-pointer items-center gap-2 py-2 text-xs text-slate-700">
+                <li key={charge.id} className={owner == null ? 'bg-amber-50/70' : undefined}>
+                  <label className="flex cursor-pointer items-center gap-2 px-1 py-2 text-xs text-slate-700">
                     <input type="checkbox" checked={isIncluded} disabled={assignedElsewhere} onChange={() => onToggle(charge.id, estimate.close)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
                     <span className="min-w-0 flex-1 break-words">
                       {charge.notes || 'Card transaction'}
@@ -163,12 +169,8 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
         carryAdjustments.set(destination, (carryAdjustments.get(destination) || 0) + cents)
       }
     }
-    return { [id]: { defaults, owners, transactions, carryAdjustments } }
+    return { [id]: { defaults, owners, carryAdjustments } }
   }))
-  const activeAssignments = assignments[spendPeriod]
-  const unassigned = [...activeAssignments.transactions.values()].filter(charge =>
-    activeAssignments.owners.get(charge.id) == null)
-
   function toggleAssignment(period, transactionId, close) {
     setAssignmentOverrides(previous => ({
       ...previous,
@@ -260,23 +262,11 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
                   {spendRules.map(rule => <option key={rule.id} value={rule.id}>{rule.label}</option>)}
                 </select>
               </label>
-              <div className="mt-3 flex flex-wrap items-start justify-between gap-2 text-xs">
-                <details>
-                  <summary className="cursor-pointer font-medium text-slate-700">{unassigned.length} unassigned transactions</summary>
-                  {unassigned.length ? (
-                    <ul className="mt-1 space-y-1">
-                      {unassigned.map(charge => (
-                        <li key={charge.id} className="break-words text-slate-600">{charge.date} · {charge.notes || 'Card transaction'} · {currency.format(charge.amount || 0)}</li>
-                      ))}
-                    </ul>
-                  ) : <p className="mt-1 text-slate-600">All transactions shown in this view are assigned.</p>}
-                </details>
-                {assignmentOverrides[spendPeriod]?.size > 0 && (
-                  <button type="button" onClick={() => setAssignmentOverrides(previous => ({ ...previous, [spendPeriod]: new Map() }))} className="font-medium text-alaska-blue hover:underline">
-                    Reset this view
-                  </button>
-                )}
-              </div>
+              {assignmentOverrides[spendPeriod]?.size > 0 && (
+                <button type="button" onClick={() => setAssignmentOverrides(previous => ({ ...previous, [spendPeriod]: new Map() }))} className="mt-2 text-xs font-medium text-alaska-blue hover:underline">
+                  Reset this view
+                </button>
+              )}
               <p className="mt-2 text-xs text-slate-500">Open a month to see which transactions could explain the gap.</p>
               <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
                 {cardRows.map(row => (
