@@ -124,6 +124,41 @@ export function calculateSpendRules(charges, carryIn = 0) {
   }
 }
 
+export function getSpendAssignments(rows, period) {
+  const owners = new Map()
+  const transactions = new Map()
+  for (const row of rows) {
+    const estimate = row.spendComparison?.[period]
+    if (!estimate) continue
+    for (const charge of estimate.charges) {
+      owners.set(charge.id, estimate.close)
+      transactions.set(charge.id, charge)
+    }
+    for (const charge of estimate.nearby) transactions.set(charge.id, charge)
+  }
+  return { owners, transactions }
+}
+
+export function toggleSpendAssignment(overrides, defaults, transactionId, periodClose) {
+  const original = defaults.get(transactionId) ?? null
+  const owner = overrides.has(transactionId) ? overrides.get(transactionId) : original
+  if (owner !== null && owner !== periodClose) return overrides
+  const next = new Map(overrides)
+  const destination = owner === periodClose ? null : periodClose
+  if (destination === original) next.delete(transactionId)
+  else next.set(transactionId, destination)
+  return next
+}
+
+export function getAdjustedCarry(estimate, adjustments) {
+  let carry = estimate.carryIn
+  const year = estimate.close.slice(0, 4)
+  for (const [close, cents] of adjustments) {
+    if (close < estimate.close && close.startsWith(year + '-')) carry += cents
+  }
+  return ((carry % 200) + 200) % 200
+}
+
 export function scoreSpendRules(rows) {
   const comparable = rows.filter(row => row.points > 0 &&
     row.spendComparison?.statement?.charges.length && row.spendComparison?.calendar?.charges.length)
