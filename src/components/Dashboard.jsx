@@ -3,6 +3,7 @@ import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, del
 import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
 import TierProgress from './TierProgress'
+import AlaskaReconciliation from './AlaskaReconciliation'
 import FlightSetupModal from './FlightSetupModal'
 import ActivityLog from './ActivityLog'
 import FlightForm from './FlightForm'
@@ -36,7 +37,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
   const closeTour = () => setTourOpen(false)
   const [year, setYear] = useState(CURRENT_YEAR)
-  const [modal, setModal] = useState(null) // null | 'flight' | 'card' | 'calendar' | 'plaid' | 'flighty'
+  const [modal, setModal] = useState(null)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(false)
@@ -352,6 +353,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 </div>
               </div>
               <TierProgress earnedPoints={earnedPoints} plannedPoints={plannedPoints} />
+              <button type="button" onClick={() => setModal('reconciliation')} className="text-xs font-medium text-alaska-blue hover:underline">
+                Reconcile with Alaska
+              </button>
               {(() => {
                 const rows = [
                   { label: 'Flights', ...statusBreakdown.flights },
@@ -504,7 +508,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {/* Modal */}
       {modal && modal !== 'setup' && (
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${modal === 'reconciliation' ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 flex items-center justify-between">
               <h2 className="font-semibold text-slate-800">
                 {modal === 'flight'     && '✈️ Add Flight'}
@@ -512,10 +516,14 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'plaid'      && '💳 Sync Atmos Card'}
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
+                {modal === 'reconciliation' && 'Reconcile with Alaska'}
               </h2>
               <button onClick={() => setModal(null)} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
             </div>
             <div className="p-5">
+              {modal === 'reconciliation' && (
+                <AlaskaReconciliation activities={allActivities} closingDay={statementClosingDay} />
+              )}
               {modal === 'flight' && (
                 <FlightForm
                   onSubmit={async data => { await addActivity(data); setModal(null) }}

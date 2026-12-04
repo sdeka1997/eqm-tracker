@@ -1,0 +1,175 @@
+import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardCycles, summarizeCardCycle } from './calculations.js'
+
+const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
+const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
+const activityStatuses = new Set(['credited', 'redeemed', 'redeposited'])
+
+function readRecords(text) {
+  const records = []
+  let row = []
+  let field = ''
+  let quoted = false
+  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') + '\n'
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i]
+    if (quoted) {
+      if (char === '"' && source[i + 1] === '"') {
+        field += '"'
+        i++
+      } else if (char === '"') quoted = false
+      else field += char
+    } else if (char === '"' && !field) {
+      quoted = true
+    } else if (char === ',' || char === '\n') {
+      row.push(field.trim())
+      field = ''
+      if (char === '\n') {
+        if (row.some(Boolean)) records.push(row)
+        row = []
+      }
+    } else {
+      field += char
+    }
+  }
+  if (quoted) throw new Error('The CSV contains an unclosed quoted field.')
+  return records
+}
+
+function parseDate(value) {
+  const parts = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value)
+  if (!parts) return null
+  const [, month, day, year] = parts
+  const date = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+  const parsed = new Date(date)
+  return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date ? date : null
+}
+
+function flightKey(date, flightNumber, origin, destination) {
+  const flight = /^([A-Z0-9]{2})\s*0*(\d{1,4})([A-Z]?)$/i.exec((flightNumber || '').trim())
+  if (!date || !flight || !origin || !destination) return null
+  return [date, flight[1], flight[2], flight[3], origin, destination].join('|').toUpperCase()
+}
+
+export function parseAlaskaActivity(text) {
+  const [header, ...records] = readRecords(text)
+  if (!header || header.length !== headers.length || !headers.every((name, i) => header[i] === name)) {
+    throw new Error('Choose a Points Activity CSV from Alaska with a Status Points column.')
+  }
+
+  const rows = []
+  for (let i = 0; i < records.length; i++) {
+    let record = records[i]
+    const next = records[i + 1]
+    // Alaska sometimes writes an unquoted newline inside the activity description.
+    if (record.length === 2 && parseDate(record[0]) && next?.length === 6 && !parseDate(next[0])) {
+      record = [record[0], `${record[1]} ${next[0]}`, ...next.slice(1)]
+      i++
+    }
+    // Some activity descriptions contain unquoted commas. The export's
+    // status and four numeric columns still identify the end of the record.
+    if (record.length > headers.length && activityStatuses.has(record.at(-5).toLowerCase()) &&
+      record.slice(-4).every(value => pointsPattern.test(value))) {
+      record = [record[0], record.slice(1, -5).join(', '), ...record.slice(-5)]
+    }
+    const [rawDate, activity, status, , , , rawPoints] = record
+    const date = parseDate(rawDate)
+    if (record.length !== 7 || !date || !activity || !pointsPattern.test(rawPoints)) {
+      throw new Error(`Alaska CSV record ${i + 2} could not be read. Check the export before comparing totals.`)
+    }
+    const points = Number(rawPoints.replaceAll(',', ''))
+    if (!Number.isSafeInteger(points)) throw new Error('The CSV contains an invalid Status Points amount.')
+    const route = /\b([A-Z]{3})[-–]([A-Z]{3})\b(?:\s+([A-Z0-9]{2}\s*\d{1,4}[A-Z]?)\b)?/i.exec(activity)
+    let kind = 'other'
+    if (route) kind = 'flight'
+    else if (/\bCARD\s+\d{4}\s+STATUS POINTS\b/i.test(activity)) kind = 'card'
+    else if (/\bCARD ANNIVERSARY STATUS POINTS\b/i.test(activity)) kind = 'bonus'
+    rows.push({
+      id: i,
+      date,
+      status,
+      points,
+      kind,
+      key: route ? flightKey(date, route[3], route[1], route[2]) : null,
+      label: route ? [route[3], `${route[1]} → ${route[2]}`].filter(Boolean).join(' · ') : activity,
+    })
+  }
+
+  if (!rows.length) throw new Error('This export has no activity rows.')
+  const dates = rows.map(row => row.date).sort()
+  return { start: dates[0], end: dates.at(-1), rows: rows.filter(row => row.points !== 0 ||
+    (row.status.toLowerCase() === 'credited' && (row.key || row.kind === 'card' || row.kind === 'bonus'))) }
+}
+
+export function compareAlaskaActivity(report, activities, { closingDay, statementMatches = {}, today = getToday() } = {}) {
+  const years = new Set()
+  for (const row of report.rows) {
+    if (row.kind !== 'card') continue
+    const year = Number(row.date.slice(0, 4))
+    years.add(year - 1)
+    years.add(year)
+  }
+  const statements = [...years].flatMap(year => getCardCycles(activities, year, closingDay))
+    .flatMap(cycle => {
+      const charges = cycle.items.filter(item => item.type === 'card_spend')
+      if (!charges.length || !cycle.close || cycle.close > today) return []
+      return [{ close: cycle.close, points: summarizeCardCycle(charges, cycle.close, today).earned }]
+    })
+    .sort((a, b) => b.close.localeCompare(a.close))
+  const usedStatements = new Set()
+  const flights = activities.filter(a => isFlight(a) && !isManualFlight(a) &&
+    countsTowardStatus(a, today) && a.date <= today &&
+    a.date >= report.start && a.date <= report.end)
+  const byKey = new Map()
+  for (const flight of flights) {
+    const key = flightKey(flight.date, flight.flightNumber, flight.origin, flight.destination)
+    if (key) byKey.set(key, [...(byKey.get(key) || []), flight])
+  }
+  const bonuses = new Map()
+  for (const activity of activities) {
+    if (activity.type === 'anniversary_bonus' && activity.date <= today) {
+      bonuses.set(activity.date, [...(bonuses.get(activity.date) || []), activity])
+    }
+  }
+  const alaskaCounts = new Map()
+  const alaskaBonusCounts = new Map()
+  for (const row of report.rows) {
+    if (row.key) alaskaCounts.set(row.key, (alaskaCounts.get(row.key) || 0) + 1)
+    if (row.kind === 'bonus') alaskaBonusCounts.set(row.date, (alaskaBonusCounts.get(row.date) || 0) + 1)
+  }
+
+  const rows = report.rows.map(row => {
+    const candidates = byKey.get(row.key) || []
+    const duplicate = candidates.length > 1 || alaskaCounts.get(row.key) > 1
+    const flight = !duplicate ? candidates[0] : undefined
+    const statement = row.kind === 'card' && statements.find(item =>
+      item.close === statementMatches[row.id] && item.close <= row.date && !usedStatements.has(item.close))
+    if (statement) usedStatements.add(statement.close)
+
+    const bonusCandidates = row.kind === 'bonus' ? bonuses.get(row.date) || [] : []
+    const bonus = bonusCandidates.length === 1 && alaskaBonusCounts.get(row.date) === 1 ? bonusCandidates[0] : undefined
+    const matchedActivity = flight || bonus
+    const trackerPoints = statement ? statement.points : matchedActivity ? matchedActivity.statusPoints || 0 : null
+    const result = trackerPoints !== null ? (trackerPoints === row.points ? 'Match' : 'Points differ')
+      : row.kind === 'card' ? 'Choose statement'
+      : !row.key || duplicate ? 'Needs review' : 'Alaska only'
+    return { ...row, trackerPoints, statementClose: statement ? statement.close : '', result }
+  }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review' ||
+    (row.kind === 'card' && statements.some(item => item.close <= row.date)))
+  const trackerOnly = flights.filter(flight => {
+    if (!flight.statusPoints) return false
+    const key = flightKey(flight.date, flight.flightNumber, flight.origin, flight.destination)
+    return !alaskaCounts.has(key)
+  })
+  const totals = { alaska: 0, compared: 0, difference: 0, unresolved: 0, unresolvedPoints: 0 }
+  for (const row of rows) {
+    totals.alaska += row.points
+    if (row.trackerPoints === null) {
+      totals.unresolved++
+      totals.unresolvedPoints += row.points
+    } else {
+      totals.compared++
+      totals.difference += row.trackerPoints - row.points
+    }
+  }
+  return { rows, trackerOnly, statements, totals }
+}
