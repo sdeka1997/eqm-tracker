@@ -150,16 +150,20 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
 
         <label className="mb-4 flex items-center gap-2 text-xs text-slate-600">
           Statement closing day
-          <select
-            className="rounded-lg border border-slate-200 px-2 py-1"
-            value={closingDay ?? ''}
-            onChange={e => onClosingDayChange(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">Last day of month</option>
-            {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
-              <option key={day} value={day}>{day}</option>
-            ))}
-          </select>
+          <span className="relative inline-flex shrink-0 items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 focus-within:ring-2 focus-within:ring-alaska-blue">
+            <span aria-hidden="true">{closingDay ?? 'Month end'}</span>
+            <span aria-hidden="true" className="-mt-0.5 h-1.5 w-1.5 rotate-45 border-b border-r border-slate-500" />
+            <select
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              value={closingDay ?? ''}
+              onChange={e => onClosingDayChange(e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">Month end</option>
+              {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                <option key={day} value={day}>{day}</option>
+              ))}
+            </select>
+          </span>
         </label>
         {settingsError && <p role="alert" className="mb-3 text-xs text-red-600">Could not save the statement closing day.</p>}
 
