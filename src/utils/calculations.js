@@ -23,16 +23,15 @@ export function findBookedMatch(manual, candidates) {
   ) || null
 }
 
-// A manual flight whose date has passed was never matched to a booking, so the
-// trip didn't happen as planned. It stops counting until matched or deleted.
 export const isManualFlightOverdue = (a, today = getToday()) =>
-  isManualFlight(a) && (a.date || '') < today
+  isManualFlight(a) && isProjectionOverdue(a, today)
 
-// Manual flights always count until overdue; their old counting toggle is
-// ignored. Synced flights follow the ✈️ toggle.
-export const countsTowardStatus = (a, today) => {
+export const isProjectionAwaitingMatch = (a, today = getToday()) =>
+  !!a.date && a.date <= today && !isProjectionOverdue(a, today)
+
+export const countsTowardStatus = (a, today = getToday()) => {
   if (!isFlight(a)) return true
-  if (isManualFlight(a)) return !isManualFlightOverdue(a, today)
+  if (isManualFlight(a)) return !!a.date && a.date > today
   return a.countsTowardStatus !== false
 }
 export const getToday = () => new Date().toISOString().slice(0, 10)
@@ -158,40 +157,64 @@ export function calculateCardPoints(amount) {
   return Math.floor((amount || 0) / 2)
 }
 
-export function calculateCardSpendPoints(activities) {
-  const byMonth = {}
-  activities.filter(a => a.type === 'card_spend').forEach(a => {
-    const month = (a.date || '').slice(0, 7)
-    byMonth[month] = (byMonth[month] || 0) + (a.amount || 0)
-  })
-  const cardSP = Object.values(byMonth).reduce((sum, m) => sum + Math.round(m / 2), 0)
-  const bonusSP = activities.filter(a => a.type === 'anniversary_bonus').reduce((sum, a) => sum + (a.statusPoints || 0), 0)
-  return cardSP + bonusSP
-}
-
-// A projection is a purchase you expect to make (type 'card_projection'). It
-// counts as planned on top of real spend until you match it to the synced
-// charge, at which point the projection is removed and the charge takes over.
-// Sync never matches projections itself.
-// An overdue one stops counting: either it posted under a charge that already
-// counts, or it never happened. Moving its date or matching it brings it back.
-// SP is rounded on the month's total, so a projection's worth is the change it
-// makes to its month's rounded total.
-export function calculateCardProjectionPoints(activities, today = getToday()) {
-  const actual = {}
-  const projected = {}
-  for (const a of activities) {
-    const month = (a.date || '').slice(0, 7)
-    if (a.type === 'card_spend') actual[month] = (actual[month] || 0) + (a.amount || 0)
-    if (a.type === 'card_projection' && !isProjectionOverdue(a, today)) projected[month] = (projected[month] || 0) + (a.amount || 0)
+export function getStatementClose(date, closingDay) {
+  const [year, month] = date.split('-').map(Number)
+  function closeForMonth(monthIndex) {
+    const lastDay = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
+    const day = closingDay >= 1 && closingDay <= 31 ? Math.min(closingDay, lastDay) : lastDay
+    return new Date(Date.UTC(year, monthIndex, day)).toISOString().slice(0, 10)
   }
-  return Object.entries(projected).reduce((sum, [month, p]) => {
-    const a = actual[month] || 0
-    return sum + Math.round((a + p) / 2) - Math.round(a / 2)
-  }, 0)
+  const close = closeForMonth(month - 1)
+  return date <= close ? close : closeForMonth(month)
 }
 
-// Charges take a few days to post, so a projection gets a week's grace past its date.
+export function summarizeCardCycle(items, close, today = getToday()) {
+  let spend = 0
+  let projected = 0
+  let bonus = 0
+  for (const a of items) {
+    if (a.type === 'card_spend') spend += a.amount || 0
+    if (a.type === 'card_projection' && a.date > today) projected += a.amount || 0
+    if (a.type === 'anniversary_bonus') bonus += a.statusPoints || 0
+  }
+  const points = Math.round((spend + projected) / 2) + bonus
+  const earned = close <= today ? Math.round(spend / 2) + bonus : 0
+  return { spend: spend + projected, points, earned, planned: points - earned }
+}
+
+export function getCardCycles(activities, year, closingDay) {
+  const cycles = new Map()
+  for (const a of activities) {
+    if (!isCardItem(a)) continue
+    const isBonus = a.type === 'anniversary_bonus'
+    const close = a.date && !isBonus ? getStatementClose(a.date, closingDay) : a.date || ''
+    if ((close ? Number(close.slice(0, 4)) : a.year) !== year) continue
+    const key = isBonus ? 'bonus:' + close : close
+    if (!cycles.has(key)) cycles.set(key, { key, close, isBonus, items: [] })
+    cycles.get(key).items.push(a)
+  }
+  return [...cycles.values()].sort((a, b) => b.close.localeCompare(a.close))
+}
+
+export function getStatusBreakdown(activities, cycles, today = getToday()) {
+  const totals = {
+    flights: { earned: 0, planned: 0 },
+    card: { earned: 0, planned: 0 },
+    misc: { earned: 0, planned: 0 },
+  }
+  for (const a of activities) {
+    if (isCardItem(a) || !countsTowardStatus(a, today)) continue
+    const group = isFlight(a) ? totals.flights : totals.misc
+    group[(a.date || '') <= today ? 'earned' : 'planned'] += a.statusPoints || 0
+  }
+  for (const cycle of cycles) {
+    const { earned, planned } = summarizeCardCycle(cycle.items, cycle.close, today)
+    totals.card.earned += earned
+    totals.card.planned += planned
+  }
+  return totals
+}
+
 const OVERDUE_GRACE_DAYS = 7
 
 const dayDiff = (a, b) => Math.abs(new Date(a + 'T00:00:00Z') - new Date(b + 'T00:00:00Z')) / 86400000

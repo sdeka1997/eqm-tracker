@@ -151,8 +151,7 @@ export default function PlaidSync({
           notes: tx.description,
           plaidTxId: tx.id,
           source: 'plaid',
-          // Each transaction counts for the year it posted in, whichever tab
-          // the sync ran from — late-December charges synced in January land in December.
+          // Preserve the posting year on the record. Totals use the statement closing date.
           year: parseInt(tx.date.slice(0, 4)),
         })
         added++

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { calculateFlightPoints, countsTowardStatus, FARE_OPTIONS, formatMonth, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
+import { calculateFlightPoints, countsTowardStatus, FARE_OPTIONS, formatMonth, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, isProjectionAwaitingMatch, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
 import MatchPicker, { dayGapLabel, FlagNote } from './MatchPicker'
 import FlightFields from './FlightFields'
 import Modal from './Modal'
@@ -278,7 +278,8 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
                             {a.distanceMiles ? ` · ${a.distanceMiles.toLocaleString()} mi` : ''}
                             {isOverdue && <span className="ml-1.5 font-medium text-amber-600">· Overdue</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to your manual ${a.plannedAs.origin} → ${a.plannedAs.destination} (${a.plannedAs.date})`}>✓</span>}
-                            {!isCounted && !isOverdue && <span className="ml-1.5 font-medium">· Not counting</span>}
+                            {isManual && isProjectionAwaitingMatch(a) && <span className="ml-1.5 font-medium text-amber-600">· Awaiting match</span>}
+                            {!isManual && !isCounted && <span className="ml-1.5 font-medium">· Not counting</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">

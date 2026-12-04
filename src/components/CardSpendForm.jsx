@@ -33,7 +33,7 @@ function ProjectionForm({ onSubmit, onCancel, onDone, modeToggle }) {
     <form onSubmit={handleSubmit} className="space-y-4">
       {modeToggle}
       <p className="text-xs text-slate-500 -mt-1">
-        A purchase you expect to make. It counts as planned until you match it to the real charge once that syncs.
+        A purchase you expect to make. It counts as planned before the expected date. Match it to the posted charge once it syncs.
       </p>
 
       {added.length > 0 && (

@@ -1,14 +1,14 @@
 import { useState, useEffect } from 'react'
 import {
   collection, addDoc, deleteDoc, updateDoc, doc, onSnapshot,
-  query, where, serverTimestamp,
+  serverTimestamp,
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
-import { calculateCardSpendPoints, calculateCardProjectionPoints, countsTowardStatus, isCardItem, getToday } from '../utils/calculations'
+import { getCardCycles, getStatusBreakdown, getToday } from '../utils/calculations'
 
-export function useActivities(uid, year) {
-  const [activities, setActivities] = useState([])
+export function useActivities(uid, year, closingDay) {
+  const [allActivities, setActivities] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
@@ -18,21 +18,14 @@ export function useActivities(uid, year) {
     setError(null)
     if (isDemoUid(uid)) {
       return subscribeDemo(state => {
-        const docs = state.activities.filter(a => a.year === year)
+        const docs = [...state.activities]
         docs.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
         setActivities(docs)
         setLoading(false)
       })
     }
-    // NOTE: this query (where + orderBy on different fields) requires a
-    // Firestore composite index. Firestore will log a link to create it
-    // on first run — click that link in the browser console.
-    const q = query(
-      collection(db, 'users', uid, 'activities'),
-      where('year', '==', year),
-    )
     const unsub = onSnapshot(
-      q,
+      collection(db, 'users', uid, 'activities'),
       (snap) => {
         const docs = snap.docs.map((d) => ({ ...d.data(), id: d.id }))
         // Sort client-side — avoids needing a Firestore composite index
@@ -48,7 +41,7 @@ export function useActivities(uid, year) {
       },
     )
     return unsub
-  }, [uid, year])
+  }, [uid])
 
   // An entry belongs to the status year of its own date, not the year being
   // viewed — otherwise a Dec 2025 entry added from the 2026 tab counts for 2026.
@@ -76,19 +69,24 @@ export function useActivities(uid, year) {
     await updateDoc(doc(db, 'users', uid, 'activities', id), { ...data, ...yearOf(data) })
   }
 
-  const today = getToday()
+  const [today, setToday] = useState(getToday)
+  useEffect(() => {
+    let timer
+    function refreshDate() {
+      const now = new Date()
+      const nextDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
+      setToday(getToday())
+      timer = setTimeout(refreshDate, nextDay - now.getTime())
+    }
+    refreshDate()
+    return () => clearTimeout(timer)
+  }, [])
 
-  function calcPoints(acts) {
-    const nonCard = acts
-      .filter(a => !isCardItem(a) && countsTowardStatus(a, today))
-      .reduce((sum, a) => sum + (a.statusPoints || 0), 0)
-    return nonCard + calculateCardSpendPoints(acts)
-  }
-
-  const earnedPoints = calcPoints(activities.filter(a => (a.date || '') <= today))
-  const plannedPoints = calcPoints(activities.filter(a => (a.date || '') > today))
-    + calculateCardProjectionPoints(activities)
+  const activities = allActivities.filter(a => a.year === year)
+  const cardCycles = getCardCycles(allActivities, year, closingDay)
+  const statusBreakdown = getStatusBreakdown(activities, cardCycles, today)
+  const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
+  const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-
-  return { activities, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity }
+  return { activities, allActivities, cardCycles, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity }
 }
