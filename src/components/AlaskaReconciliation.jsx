@@ -98,7 +98,10 @@ function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule })
                       {charge.notes || 'Card transaction'}
                       <span className="block text-slate-500">{charge.date}{!inPeriod.has(charge.id) && ' · Outside period'}</span>
                     </span>
-                    <span className="shrink-0 tabular-nums">{impact > 0 ? '+' : ''}{impact.toLocaleString()} SP</span>
+                    <span className="shrink-0 whitespace-nowrap text-right tabular-nums">
+                      <span className="block font-medium">{currency.format(amount)}</span>
+                      <span className="block text-slate-500">{impact > 0 ? '+' : ''}{impact.toLocaleString()} SP</span>
+                    </span>
                   </label>
                 </li>
               )
