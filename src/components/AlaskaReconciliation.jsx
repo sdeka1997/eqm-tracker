@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { compareAlaskaActivity, parseAlaskaActivity } from '../utils/alaskaReconciliation'
+import { summarizeCardCycle } from '../utils/calculations'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -24,6 +25,54 @@ function SpendEstimate({ label, estimate, alaska }) {
           : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}</> : 'No tracker charges for this period'}
       </dd>
     </div>
+  )
+}
+
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
+function SpendExperiment({ label, estimate, alaska }) {
+  const [excluded, setExcluded] = useState(() => new Set())
+  const included = estimate.charges.filter(charge => !excluded.has(charge.id))
+  const { spend, points } = summarizeCardCycle(included, estimate.close)
+  const delta = points - alaska
+
+  function toggleCharge(id) {
+    setExcluded(previous => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  return (
+    <fieldset className="min-w-0 rounded-lg border border-slate-200 px-3 pb-2">
+      <legend className="px-1 text-xs font-semibold text-slate-800">{label}</legend>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <p aria-live="polite" className="text-slate-700">
+          {currency.format(spend)} · {points.toLocaleString()} SP · {delta === 0
+            ? 'Matches Alaska'
+            : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}
+        </p>
+        {included.length !== estimate.charges.length && (
+          <button type="button" onClick={() => setExcluded(new Set())} className="font-medium text-alaska-blue hover:underline">Reset</button>
+        )}
+      </div>
+      <ul className="divide-y divide-slate-100">
+        {estimate.charges.map(charge => (
+          <li key={charge.id}>
+            <label className="flex cursor-pointer items-center gap-2 py-2 text-xs text-slate-700">
+              <input type="checkbox" checked={!excluded.has(charge.id)} onChange={() => toggleCharge(charge.id)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
+              <span className="min-w-0 flex-1 break-words">
+                {charge.notes || 'Card transaction'}
+                <span className="block text-slate-500">{charge.date}</span>
+              </span>
+              <span className="shrink-0 tabular-nums">{currency.format(charge.amount || 0)}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
   )
 }
 
@@ -101,13 +150,29 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
               <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
                 {cardRows.map(row => (
                   <li key={row.id} className="p-3">
-                    <h4 className="text-sm font-medium text-slate-800">{row.date} · {row.points.toLocaleString()} Alaska SP</h4>
-                    {row.spendComparison ? (
-                      <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-                        <SpendEstimate label={`Statement cycle${row.spendComparison.statement ? ` · closes ${row.spendComparison.statement.close}` : ''}`} estimate={row.spendComparison.statement} alaska={row.points} />
-                        <SpendEstimate label="Calendar month" estimate={row.spendComparison.calendar} alaska={row.points} />
-                      </dl>
-                    ) : <p className="mt-1 text-xs text-slate-500">No automatic comparison for this credit.</p>}
+                    {row.spendComparison?.statement || row.spendComparison?.calendar ? (
+                      <>
+                        <details className="mt-2">
+                          <summary className="cursor-pointer text-sm font-medium text-slate-800">
+                            {row.date} · {row.points.toLocaleString()} Alaska SP
+                          </summary>
+                          <p className="mt-3 text-xs text-slate-500">Uncheck transactions to test their impact. Each period is adjusted independently for this report.</p>
+                          <div className="mt-2 grid items-start gap-2 sm:grid-cols-2">
+                            {row.spendComparison.statement && <SpendExperiment key={row.spendComparison.statement.close} label="Statement cycle transactions" estimate={row.spendComparison.statement} alaska={row.points} />}
+                            {row.spendComparison.calendar && <SpendExperiment label="Calendar month transactions" estimate={row.spendComparison.calendar} alaska={row.points} />}
+                          </div>
+                        </details>
+                        <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+                          <SpendEstimate label={`Statement cycle${row.spendComparison.statement ? ` · closes ${row.spendComparison.statement.close}` : ''}`} estimate={row.spendComparison.statement} alaska={row.points} />
+                          <SpendEstimate label="Calendar month" estimate={row.spendComparison.calendar} alaska={row.points} />
+                        </dl>
+                      </>
+                    ) : (
+                      <>
+                        <h4 className="text-sm font-medium text-slate-800">{row.date} · {row.points.toLocaleString()} Alaska SP</h4>
+                        <p className="mt-1 text-xs text-slate-500">No automatic comparison for this credit.</p>
+                      </>
+                    )}
                     {row.trackerPoints !== null && <PointComparison alaska={row.points} tracker={row.trackerPoints} />}
                   </li>
                 ))}

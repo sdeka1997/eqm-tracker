@@ -112,7 +112,7 @@ export function compareAlaskaActivity(report, activities, { closingDay, statemen
   function closedPeriods(day) {
     return [...years].flatMap(year => getCardCycles(charges, year, day))
       .filter(cycle => cycle.close && cycle.close <= today)
-      .map(cycle => ({ close: cycle.close, points: summarizeCardCycle(cycle.items, cycle.close, today).earned }))
+      .map(cycle => ({ close: cycle.close, points: summarizeCardCycle(cycle.items, cycle.close, today).earned, charges: cycle.items }))
       .sort((a, b) => b.close.localeCompare(a.close))
   }
 
