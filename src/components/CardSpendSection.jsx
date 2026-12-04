@@ -7,6 +7,8 @@ import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
 
+const statementDateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+
 function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const isBonus = activity.type === 'anniversary_bonus'
   const [date, setDate] = useState(activity.date || '')
@@ -192,7 +194,7 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
                   className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 transition-colors text-left"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-semibold text-slate-800">{isBonus ? 'Anniversary bonus' : 'Statement closes'} {close || ' · No date'}</span>
+                    <span className="text-sm font-semibold text-slate-800">{isBonus && 'Anniversary bonus · '}{close ? statementDateFormat.format(new Date(close)) : 'No date'}</span>
                     {spend > 0 && (
                       <span className="text-xs text-slate-400">
                         ${spend.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -203,7 +205,7 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
                     )}
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-bold text-alaska-blue">{points > 0 ? '+' : ''}{points.toLocaleString()} SP</span>
+                    <span className="whitespace-nowrap text-sm font-bold text-alaska-blue">{points > 0 ? '+' : ''}{points.toLocaleString()} SP</span>
                     <span className="text-slate-300 text-xs">{isOpen ? '▲' : '▼'}</span>
                   </div>
                 </button>
