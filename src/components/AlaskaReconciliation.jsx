@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { calculateSpendRules, compareAlaskaActivity, parseAlaskaActivity, scoreSpendRules, spendRules } from '../utils/alaskaReconciliation'
-import { summarizeCardCycle } from '../utils/calculations'
+import { calculateSpendRules, compareAlaskaActivity, getAdjustedCarry, getSpendAssignments, parseAlaskaActivity, scoreSpendRules, spendRules, toggleSpendAssignment } from '../utils/alaskaReconciliation'
+import { getStatementClose, summarizeCardCycle } from '../utils/calculations'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -30,33 +30,29 @@ function SpendEstimate({ label, points, alaska }) {
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
-function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule }) {
-  const [toggled, setToggled] = useState(() => new Set())
+function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule, owners, carryIn, onToggle }) {
   const inPeriod = new Set(estimate.charges.map(charge => charge.id))
   const transactions = [...estimate.charges, ...estimate.nearby].sort((a, b) => b.date.localeCompare(a.date))
-  const isSelected = charge => inPeriod.has(charge.id) !== toggled.has(charge.id)
+  const isSelected = charge => owners.get(charge.id) === estimate.close
+  const unassignedCount = transactions.filter(charge => owners.get(charge.id) == null).length
   const included = transactions.filter(isSelected)
   const { spend } = summarizeCardCycle(included, estimate.close)
-  const rulePoints = calculateSpendRules(included, estimate.carryIn).points
+  const rulePoints = calculateSpendRules(included, carryIn).points
   const points = rulePoints[rule]
   const delta = points - alaska
-
-  function toggleCharge(id) {
-    setToggled(previous => {
-      const next = new Set(previous)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
 
   return (
     <>
       <details>
         <summary className="cursor-pointer text-sm font-medium text-slate-800">
           {date} · {alaska.toLocaleString()} Alaska SP
+          {unassignedCount > 0 && (
+            <span className="ml-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+              {unassignedCount} unassigned
+            </span>
+          )}
         </summary>
-        <p className="my-2 text-xs text-slate-500">Toggle transactions to test the gap. Nearby transactions start unchecked.</p>
+        <p className="my-2 text-xs text-slate-500">To move a transaction, uncheck it in its current period first.</p>
         <fieldset className="min-w-0 rounded-lg border border-slate-200 px-3 pb-2">
           <legend className="px-1 text-xs font-semibold text-slate-800">{label}</legend>
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -65,9 +61,6 @@ function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule })
                 ? 'Matches Alaska'
                 : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}
             </p>
-            {toggled.size > 0 && (
-              <button type="button" onClick={() => setToggled(new Set())} className="font-medium text-alaska-blue hover:underline">Reset</button>
-            )}
           </div>
           <details className="mb-2 text-xs text-slate-600">
             <summary className="cursor-pointer py-1 font-medium">Rounding estimates for selected transactions</summary>
@@ -83,20 +76,25 @@ function SpendExperiment({ label, estimateLabel, estimate, date, alaska, rule })
           <ul className="divide-y divide-slate-100">
             {transactions.map(charge => {
               const isIncluded = isSelected(charge)
+              const owner = owners.get(charge.id)
+              const assignedElsewhere = owner != null && !isIncluded
               const amount = charge.amount || 0
               const toggledSpend = isIncluded ? spend - amount : spend + amount
-              const toggledPoints = calculateSpendRules([{ amount: toggledSpend }], estimate.carryIn).points[rule]
+              const toggledPoints = calculateSpendRules([{ amount: toggledSpend }], carryIn).points[rule]
               const impact = rule === 'transactionNearest' || rule === 'transactionDown'
                 ? calculateSpendRules([charge]).points[rule]
                 : (toggledPoints - points) * (isIncluded ? -1 : 1)
 
               return (
-                <li key={charge.id}>
-                  <label className="flex cursor-pointer items-center gap-2 py-2 text-xs text-slate-700">
-                    <input type="checkbox" checked={isIncluded} onChange={() => toggleCharge(charge.id)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
+                <li key={charge.id} className={owner == null ? 'bg-amber-50/70' : undefined}>
+                  <label className="flex cursor-pointer items-center gap-2 px-1 py-2 text-xs text-slate-700">
+                    <input type="checkbox" checked={isIncluded} disabled={assignedElsewhere} onChange={() => onToggle(charge.id, estimate.close)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
                     <span className="min-w-0 flex-1 break-words">
                       {charge.notes || 'Card transaction'}
-                      <span className="block text-slate-500">{charge.date}{!inPeriod.has(charge.id) && ' · Outside period'}</span>
+                      <span className="block text-slate-500">{charge.date}{!inPeriod.has(charge.id) && ' · Outside period'}
+                      {assignedElsewhere && ` · Counted in period ending ${owner}`}
+                      {owner == null && <span className="font-medium text-amber-700"> · Unassigned</span>}
+                    </span>
                     </span>
                     <span className="shrink-0 whitespace-nowrap text-right tabular-nums">
                       <span className="block font-medium">{currency.format(amount)}</span>
@@ -125,12 +123,14 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
   const [reading, setReading] = useState(false)
   const [spendPeriod, setSpendPeriod] = useState('statement')
   const [spendRule, setSpendRule] = useState('periodNearest')
+  const [assignmentOverrides, setAssignmentOverrides] = useState({})
 
   async function readFile(event) {
     const file = event.target.files[0]
     if (!file) return
     event.target.value = ''
     setReport(null)
+    setAssignmentOverrides({})
     setError('')
     setReading(true)
     try {
@@ -154,6 +154,30 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
   const comparison = scopedReport ? compareAlaskaActivity(scopedReport, activities, { closingDay }) : null
   const cardRows = comparison?.rows.filter(row => row.kind === 'card') || []
   const score = scoreSpendRules(cardRows)
+  const assignments = Object.fromEntries(spendPeriods.map(({ id }) => {
+    const { owners: defaults, transactions } = getSpendAssignments(cardRows, id)
+    const overrides = assignmentOverrides[id] ?? new Map()
+    const owners = new Map([...defaults, ...overrides])
+    const carryAdjustments = new Map()
+    for (const [transactionId, destination] of overrides) {
+      const charge = transactions.get(transactionId)
+      if (!charge) continue
+      const original = getStatementClose(charge.date, id === 'statement' ? closingDay : null)
+      const cents = Math.round((charge.amount || 0) * 100)
+      carryAdjustments.set(original, (carryAdjustments.get(original) || 0) - cents)
+      if (destination) {
+        carryAdjustments.set(destination, (carryAdjustments.get(destination) || 0) + cents)
+      }
+    }
+    return { [id]: { defaults, owners, carryAdjustments } }
+  }))
+  function toggleAssignment(period, transactionId, close) {
+    setAssignmentOverrides(previous => ({
+      ...previous,
+      [period]: toggleSpendAssignment(previous[period] ?? new Map(), assignments[period].defaults, transactionId, close),
+    }))
+  }
+
 
   return (
     <div className="space-y-4">
@@ -238,6 +262,11 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
                   {spendRules.map(rule => <option key={rule.id} value={rule.id}>{rule.label}</option>)}
                 </select>
               </label>
+              {assignmentOverrides[spendPeriod]?.size > 0 && (
+                <button type="button" onClick={() => setAssignmentOverrides(previous => ({ ...previous, [spendPeriod]: new Map() }))} className="mt-2 text-xs font-medium text-alaska-blue hover:underline">
+                  Reset this view
+                </button>
+              )}
               <p className="mt-2 text-xs text-slate-500">Open a month to see which transactions could explain the gap.</p>
               <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
                 {cardRows.map(row => (
@@ -256,6 +285,9 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
                                 date={row.date}
                                 alaska={row.points}
                                 rule={spendRule}
+                                owners={assignments[id].owners}
+                                carryIn={getAdjustedCarry(estimate, assignments[id].carryAdjustments)}
+                                onToggle={(transactionId, close) => toggleAssignment(id, transactionId, close)}
                               />
                             ) : (
                               <>
