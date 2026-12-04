@@ -169,7 +169,7 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
         carryAdjustments.set(destination, (carryAdjustments.get(destination) || 0) + cents)
       }
     }
-    return { [id]: { defaults, owners, carryAdjustments } }
+    return [id, { defaults, owners, carryAdjustments }]
   }))
   function toggleAssignment(period, transactionId, close) {
     setAssignmentOverrides(previous => ({
