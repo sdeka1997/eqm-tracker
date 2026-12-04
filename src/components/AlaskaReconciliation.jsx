@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { calculateSpendRules, compareAlaskaActivity, parseAlaskaActivity, scoreSpendRules, spendRules } from '../utils/alaskaReconciliation'
-import { roundCardSpendPoints, summarizeCardCycle } from '../utils/calculations'
+import { summarizeCardCycle } from '../utils/calculations'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -14,13 +14,14 @@ function PointComparison({ alaska, tracker }) {
   )
 }
 
-function SpendEstimate({ label, estimate, alaska }) {
-  const delta = estimate ? estimate.points - alaska : null
+function SpendEstimate({ label, estimate, alaska, rule }) {
+  const points = estimate?.rulePoints[rule]
+  const delta = points == null ? null : points - alaska
   return (
     <div>
       <dt className="font-medium text-slate-700">{label}</dt>
       <dd className="text-slate-600">
-        {estimate ? <>{estimate.points.toLocaleString()} SP · {delta === 0
+        {estimate ? <>{points.toLocaleString()} SP · {delta === 0
           ? 'Matches Alaska'
           : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}</> : 'No tracker charges for this period'}
       </dd>
@@ -30,15 +31,16 @@ function SpendEstimate({ label, estimate, alaska }) {
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
-function SpendExperiment({ label, estimate, alaska }) {
+function SpendExperiment({ label, estimate, alaska, rule }) {
   const [toggled, setToggled] = useState(() => new Set())
   const inPeriod = new Set(estimate.charges.map(charge => charge.id))
   const transactions = [...estimate.charges, ...estimate.nearby].sort((a, b) => b.date.localeCompare(a.date))
   const isSelected = charge => inPeriod.has(charge.id) !== toggled.has(charge.id)
   const included = transactions.filter(isSelected)
-  const { spend, points } = summarizeCardCycle(included, estimate.close)
-  const delta = points - alaska
+  const { spend } = summarizeCardCycle(included, estimate.close)
   const rulePoints = calculateSpendRules(included, estimate.carryIn).points
+  const points = rulePoints[rule]
+  const delta = points - alaska
 
   function toggleCharge(id) {
     setToggled(previous => {
@@ -77,9 +79,11 @@ function SpendExperiment({ label, estimate, alaska }) {
         {transactions.map(charge => {
           const isIncluded = isSelected(charge)
           const amount = charge.amount || 0
-          const impact = isIncluded
-            ? points - roundCardSpendPoints(spend - amount)
-            : roundCardSpendPoints(spend + amount) - points
+          const toggledSpend = isIncluded ? spend - amount : spend + amount
+          const toggledPoints = calculateSpendRules([{ amount: toggledSpend }], estimate.carryIn).points[rule]
+          const impact = rule === 'transactionNearest' || rule === 'transactionDown'
+            ? calculateSpendRules([charge]).points[rule]
+            : (toggledPoints - points) * (isIncluded ? -1 : 1)
 
           return (
             <li key={charge.id}>
@@ -109,6 +113,7 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
   const [spendPeriod, setSpendPeriod] = useState('statement')
+  const [spendRule, setSpendRule] = useState('periodNearest')
 
   async function readFile(event) {
     const file = event.target.files[0]
@@ -212,6 +217,16 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
                   </button>
                 ))}
               </div>
+              <label className="mt-2 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-700">
+                Rounding rule
+                <select
+                  value={spendRule}
+                  onChange={event => setSpendRule(event.target.value)}
+                  className="rounded-md border border-slate-200 bg-white px-2 py-1.5 focus-visible:ring-2 focus-visible:ring-alaska-blue"
+                >
+                  {spendRules.map(rule => <option key={rule.id} value={rule.id}>{rule.label}</option>)}
+                </select>
+              </label>
               <p className="mt-2 text-xs text-slate-500">Open a month to see which transactions could explain the gap.</p>
               <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
                 {cardRows.map(row => (
@@ -229,7 +244,7 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
                                 {estimate ? (
                                   <>
                                     <p className="mb-2 text-xs text-slate-500">Toggle transactions to test the gap. Nearby transactions start unchecked.</p>
-                                    <SpendExperiment key={estimate.close} label={`${label} transactions`} estimate={estimate} alaska={row.points} />
+                                    <SpendExperiment key={estimate.close} label={`${label} transactions`} estimate={estimate} alaska={row.points} rule={spendRule} />
                                   </>
                                 ) : <p className="text-xs text-slate-500">No tracker charges for this period.</p>}
                               </div>
@@ -241,6 +256,7 @@ export default function AlaskaReconciliation({ activities, closingDay, year }) {
                             label={spendPeriod === 'statement' && row.spendComparison.statement ? `Closes ${row.spendComparison.statement.close}` : 'Tracker estimate'}
                             estimate={row.spendComparison[spendPeriod]}
                             alaska={row.points}
+                            rule={spendRule}
                           />
                         </dl>
                       </>
