@@ -31,13 +31,16 @@ function SpendEstimate({ label, estimate, alaska }) {
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
 function SpendExperiment({ label, estimate, alaska }) {
-  const [excluded, setExcluded] = useState(() => new Set())
-  const included = estimate.charges.filter(charge => !excluded.has(charge.id))
+  const [toggled, setToggled] = useState(() => new Set())
+  const inPeriod = new Set(estimate.charges.map(charge => charge.id))
+  const transactions = [...estimate.charges, ...estimate.nearby].sort((a, b) => b.date.localeCompare(a.date))
+  const isSelected = charge => inPeriod.has(charge.id) !== toggled.has(charge.id)
+  const included = transactions.filter(isSelected)
   const { spend, points } = summarizeCardCycle(included, estimate.close)
   const delta = points - alaska
 
   function toggleCharge(id) {
-    setExcluded(previous => {
+    setToggled(previous => {
       const next = new Set(previous)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -50,17 +53,17 @@ function SpendExperiment({ label, estimate, alaska }) {
       <legend className="px-1 text-xs font-semibold text-slate-800">{label}</legend>
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
         <p aria-live="polite" className="text-slate-700">
-          {included.length} of {estimate.charges.length} included · {currency.format(spend)} · {points.toLocaleString()} SP · {delta === 0
+          {included.length} of {transactions.length} included · {currency.format(spend)} · {points.toLocaleString()} SP · {delta === 0
             ? 'Matches Alaska'
             : `${Math.abs(delta).toLocaleString()} SP ${delta > 0 ? 'more' : 'fewer'} than Alaska`}
         </p>
-        {included.length !== estimate.charges.length && (
-          <button type="button" onClick={() => setExcluded(new Set())} className="font-medium text-alaska-blue hover:underline">Reset</button>
+        {toggled.size > 0 && (
+          <button type="button" onClick={() => setToggled(new Set())} className="font-medium text-alaska-blue hover:underline">Reset</button>
         )}
       </div>
       <ul className="divide-y divide-slate-100">
-        {estimate.charges.map(charge => {
-          const isIncluded = !excluded.has(charge.id)
+        {transactions.map(charge => {
+          const isIncluded = isSelected(charge)
           const amount = charge.amount || 0
           const impact = isIncluded
             ? points - roundCardSpendPoints(spend - amount)
@@ -72,7 +75,7 @@ function SpendExperiment({ label, estimate, alaska }) {
                 <input type="checkbox" checked={isIncluded} onChange={() => toggleCharge(charge.id)} className="h-4 w-4 shrink-0 accent-alaska-blue" />
                 <span className="min-w-0 flex-1 break-words">
                   {charge.notes || 'Card transaction'}
-                  <span className="block text-slate-500">{charge.date}</span>
+                  <span className="block text-slate-500">{charge.date}{!inPeriod.has(charge.id) && ' · Outside period'}</span>
                 </span>
                 <span className="shrink-0 tabular-nums">{impact > 0 ? '+' : ''}{impact.toLocaleString()} SP</span>
               </label>
@@ -187,7 +190,7 @@ export default function AlaskaReconciliation({ activities, closingDay }) {
                               <div key={id} hidden={spendPeriod !== id} className="mt-2">
                                 {estimate ? (
                                   <>
-                                    <p className="mb-2 text-xs text-slate-500">Uncheck transactions to test the gap. Changes are temporary.</p>
+                                    <p className="mb-2 text-xs text-slate-500">Toggle transactions to test the gap. Nearby transactions start unchecked.</p>
                                     <SpendExperiment key={estimate.close} label={`${label} transactions`} estimate={estimate} alaska={row.points} />
                                   </>
                                 ) : <p className="text-xs text-slate-500">No tracker charges for this period.</p>}
