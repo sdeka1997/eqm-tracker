@@ -45,7 +45,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const [statementClosingDay, setStatementClosingDay] = useState(null)
+  const [statementClosingDay, setStatementClosingDay] = useState(undefined)
   const [statementSettingsError, setStatementSettingsError] = useState(false)
   const { activities, allActivities, cardCycles, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity } = useActivities(user.uid, year, statementClosingDay)
 
@@ -121,7 +121,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     if (demo) return
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
-      setStatementClosingDay(snap.data()?.statementClosingDay ?? null)
+      setStatementClosingDay(snap.data()?.statementClosingDay)
     })
   }, [user.uid])
 
