@@ -9,14 +9,7 @@ import UndoToasts from './UndoToasts'
 
 const statementDateFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
-const ordinalRules = new Intl.PluralRules('en-US', { type: 'ordinal' })
-const ordinalSuffixes = { one: 'st', two: 'nd', few: 'rd', other: 'th' }
-
-function formatStatementDate(date) {
-  const close = new Date(date)
-  const suffix = ordinalSuffixes[ordinalRules.select(close.getUTCDate())]
-  return statementDateFormat.format(close) + suffix
-}
+const statementMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' })
 
 function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const isBonus = activity.type === 'anniversary_bonus'
@@ -217,7 +210,7 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
                   className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 transition-colors text-left"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-semibold text-slate-800">{isBonus && 'Anniversary bonus · '}{close ? formatStatementDate(close) : 'No date'}</span>
+                    <span className="text-sm font-semibold text-slate-800">{isBonus && 'Anniversary bonus · '}{close ? (isBonus ? statementDateFormat : statementMonthFormat).format(new Date(close)) : 'No date'}</span>
                     {spend > 0 && (
                       <span className="text-xs text-slate-400">
                         ${spend.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
