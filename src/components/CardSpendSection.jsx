@@ -7,6 +7,8 @@ import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
 
+const statementMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' })
+
 function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const isBonus = activity.type === 'anniversary_bonus'
   const [date, setDate] = useState(activity.date || '')
@@ -119,6 +121,9 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
   const [editingProjection, setEditingProjection] = useState(null)
   const today = getToday()
 
+  const closingDayUnset = closingDay === undefined
+  const closingDayLabel = closingDayUnset ? 'Set statement closing day' : 'Change statement closing day'
+
   async function handleSaveDate(newDate) {
     if (newDate && newDate !== editingActivity.date) {
       await onUpdate(editingActivity.id, { date: newDate })
@@ -133,6 +138,30 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="font-semibold text-slate-800">Card Spend</h2>
+              <span
+                title={closingDayLabel}
+                className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-alaska-blue focus-within:ring-2 focus-within:ring-alaska-blue"
+              >
+                <span aria-hidden="true" className="relative mt-0.5 h-3.5 w-4 rounded-sm border border-current">
+                  <span className="absolute inset-x-0 top-[3px] border-t border-current" />
+                  <span className="absolute -top-1 left-[3px] right-[3px] h-1.5 border-x border-current" />
+                </span>
+                {closingDayUnset && (
+                  <span aria-hidden="true" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />
+                )}
+                <select
+                  aria-label={closingDayLabel}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  value={closingDayUnset ? 'unset' : closingDay ?? ''}
+                  onChange={e => onClosingDayChange(e.target.value ? Number(e.target.value) : null)}
+                >
+                  {closingDayUnset && <option value="unset" disabled>Choose closing day</option>}
+                  <option value="">Month end</option>
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                    <option key={day} value={day}>{day}</option>
+                  ))}
+                </select>
+              </span>
               <button onClick={onAddManual} className="text-xs text-alaska-blue hover:underline font-medium">+ Add</button>
             </div>
             {onSync && (hasCardItems || cardConnected) && (
@@ -146,19 +175,6 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
           </div>
         </div>
 
-        <label className="mb-4 flex items-center gap-2 text-xs text-slate-600">
-          Statement closing day
-          <select
-            className="rounded-lg border border-slate-200 px-2 py-1"
-            value={closingDay ?? ''}
-            onChange={e => onClosingDayChange(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">Last day of month</option>
-            {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
-              <option key={day} value={day}>{day}</option>
-            ))}
-          </select>
-        </label>
         {settingsError && <p role="alert" className="mb-3 text-xs text-red-600">Could not save the statement closing day.</p>}
 
         <UndoToasts queue={undoQueue} onUndo={undo} />
@@ -177,7 +193,7 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
           </div>
         ) : (
         <div className="space-y-2">
-          {cycles.map(({ key, close, isBonus, items: cycleItems }) => {
+          {cycles.map(({ key, close, items: cycleItems }) => {
             const items = cycleItems.filter(a => !pendingIds.has(a.id))
               .sort((a, b) => (b.type === 'card_projection') - (a.type === 'card_projection'))
             if (!items.length) return null
@@ -192,7 +208,7 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
                   className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 transition-colors text-left"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-semibold text-slate-800">{isBonus ? 'Anniversary bonus' : 'Statement closes'} {close || ' · No date'}</span>
+                    <span className="text-sm font-semibold text-slate-800">{close ? statementMonthFormat.format(new Date(close)) : 'No date'}</span>
                     {spend > 0 && (
                       <span className="text-xs text-slate-400">
                         ${spend.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -203,7 +219,7 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
                     )}
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-bold text-alaska-blue">{points > 0 ? '+' : ''}{points.toLocaleString()} SP</span>
+                    <span className="whitespace-nowrap text-sm font-bold text-alaska-blue">{points > 0 ? '+' : ''}{points.toLocaleString()} SP</span>
                     <span className="text-slate-300 text-xs">{isOpen ? '▲' : '▼'}</span>
                   </div>
                 </button>
