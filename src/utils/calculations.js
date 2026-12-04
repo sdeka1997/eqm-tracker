@@ -172,13 +172,18 @@ export function summarizeCardCycle(items, close, today = getToday()) {
   let spend = 0
   let projected = 0
   let bonus = 0
+  let earnedBonus = 0
   for (const a of items) {
     if (a.type === 'card_spend') spend += a.amount || 0
     if (a.type === 'card_projection' && a.date > today) projected += a.amount || 0
-    if (a.type === 'anniversary_bonus') bonus += a.statusPoints || 0
+    if (a.type === 'anniversary_bonus') {
+      const points = a.statusPoints || 0
+      bonus += points
+      if ((a.date || '') <= today) earnedBonus += points
+    }
   }
   const points = Math.round((spend + projected) / 2) + bonus
-  const earned = close <= today ? Math.round(spend / 2) + bonus : 0
+  const earned = earnedBonus + (close <= today ? Math.round(spend / 2) : 0)
   return { spend: spend + projected, points, earned, planned: points - earned }
 }
 
@@ -186,12 +191,11 @@ export function getCardCycles(activities, year, closingDay) {
   const cycles = new Map()
   for (const a of activities) {
     if (!isCardItem(a)) continue
-    const isBonus = a.type === 'anniversary_bonus'
-    const close = a.date && !isBonus ? getStatementClose(a.date, closingDay) : a.date || ''
-    if ((close ? Number(close.slice(0, 4)) : a.year) !== year) continue
-    const key = isBonus ? 'bonus:' + close : close
-    if (!cycles.has(key)) cycles.set(key, { key, close, isBonus, items: [] })
-    cycles.get(key).items.push(a)
+    const close = a.date ? getStatementClose(a.date, closingDay) : ''
+    const creditDate = a.type === 'anniversary_bonus' ? a.date : close
+    if ((creditDate ? Number(creditDate.slice(0, 4)) : a.year) !== year) continue
+    if (!cycles.has(close)) cycles.set(close, { key: close, close, items: [] })
+    cycles.get(close).items.push(a)
   }
   return [...cycles.values()].sort((a, b) => b.close.localeCompare(a.close))
 }
