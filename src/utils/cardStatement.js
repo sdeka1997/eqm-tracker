@@ -32,22 +32,47 @@ function sameMerchant(a, b) {
     && left.slice(0, 2).join(' ') === right.slice(0, 2).join(' ')
 }
 
+// Alaska ticket numbers start with 027 and contain 13 digits. Statement
+// descriptions can append a city directly after the number.
+export function alaskaTicketNumber(description) {
+  const match = /(?:^|\D)(027)[ -]?(\d{10})(?!\d)/.exec(description || '')
+  return match ? match[1] + match[2] : null
+}
+
 export function matchCardStatement(rows, activities) {
   const byAmount = new Map()
   for (const activity of activities) {
     if (activity.type !== 'card_spend' || !activity.date || activity.statementDuplicate) continue
     const amount = Math.round(activity.amount * 100)
     if (!byAmount.has(amount)) byAmount.set(amount, [])
-    byAmount.get(amount).push(activity)
+    byAmount.get(amount).push({
+      activity,
+      ticket: activity.airlineTicketNumber || alaskaTicketNumber(activity.notes),
+      dates: [activity.date, activity.purchaseDate, activity.postedDate].filter(Boolean),
+    })
   }
 
-  return rows.map(row => {
-    const candidates = (byAmount.get(Math.round(row.amount * 100)) || []).filter(activity => {
-      const dates = [activity.date, activity.purchaseDate, activity.postedDate]
-      return dates.some(date => date === row.purchaseDate || date === row.date)
-        && sameMerchant(activity.notes, row.notes)
-    })
+  const matchedByTicket = new Set()
+  const matches = rows.map(row => {
+    const ticket = alaskaTicketNumber(row.notes)
+    const pool = byAmount.get(Math.round(row.amount * 100)) || []
+    const exactDate = ({ dates }) => dates.includes(row.purchaseDate) || dates.includes(row.date)
+    let ticketMatches = ticket ? pool.filter(candidate => candidate.ticket === ticket) : []
+    if (ticketMatches.some(exactDate)) ticketMatches = ticketMatches.filter(exactDate)
+    else ticketMatches = ticketMatches.filter(({ dates }) => dates.some(date =>
+      Math.abs(Date.parse(date) - Date.parse(row.date)) <= 7 * 86400000))
+    if (ticketMatches.length) {
+      for (const { activity } of ticketMatches) matchedByTicket.add(activity.id)
+      return { row, candidates: ticketMatches.map(({ activity }) => activity), ticketMatch: true }
+    }
+    const candidates = pool.filter(candidate => exactDate(candidate)
+      && (!ticket || !candidate.ticket)
+      && sameMerchant(candidate.activity.notes, row.notes)).map(({ activity }) => activity)
     return { row, candidates }
+  })
+  return matches.map(match => match.ticketMatch ? match : {
+    ...match,
+    candidates: match.candidates.filter(activity => !matchedByTicket.has(activity.id)),
   })
 }
 

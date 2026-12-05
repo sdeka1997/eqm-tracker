@@ -4,6 +4,7 @@ import { usePlaidLink } from 'react-plaid-link'
 import { httpsCallable } from 'firebase/functions'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { functions, db } from '../firebase'
+import { alaskaTicketNumber } from '../utils/cardStatement'
 
 const createLinkToken   = httpsCallable(functions, 'createPlaidLinkToken')
 const exchangeToken     = httpsCallable(functions, 'exchangePlaidPublicToken')
@@ -151,6 +152,7 @@ export default function PlaidSync({
         if (existingPlaidIds?.has(tx.id))     { skips.imported++; continue }
 
         const date = tx.postedDate || tx.date
+        const ticket = alaskaTicketNumber(tx.originalDescription) || alaskaTicketNumber(tx.description)
         const imported = await onAddActivity({
           type: 'card_spend',
           date,
@@ -159,6 +161,7 @@ export default function PlaidSync({
           excludedFromCardPoints: isCardFee(tx),
           amount: tx.amount,
           notes: tx.description,
+          ...(ticket ? { airlineTicketNumber: ticket } : {}),
           plaidTxId: tx.id,
           source: 'plaid',
         })

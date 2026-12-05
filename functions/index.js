@@ -102,7 +102,7 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
       access_token: plaid.accessToken,
       start_date: start,
       end_date: end,
-      options: { account_ids: accountIds, count: 500, offset },
+      options: { account_ids: accountIds, count: 500, offset, include_original_description: true },
     })
     total = txRes.data.total_transactions
     for (const tx of txRes.data.transactions) {

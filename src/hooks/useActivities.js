@@ -104,7 +104,7 @@ export function useActivities(uid, year) {
           return { id: refs[index].id, created: true, after }
         }
         const fields = activity.type === 'card_spend'
-          ? ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate']
+          ? ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate', 'airlineTicketNumber']
           : ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus', 'importedFrom', 'manuallyFlown', 'alaskaFlightKey']
         if (!saved || fields.some(field => saved[field] !== activity[field])
           || (data.statementDuplicate && saved.plannedAs)) {
