@@ -15,11 +15,42 @@ function PointComparison({ alaska, tracker }) {
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
+function OtherFlightPicker({ row, flights, value, disabled, onChange }) {
+  const [date, setDate] = useState(row.date)
+  const options = flights.filter(flight => flight.date === date)
+  return (
+    <details className="mt-2 text-xs text-slate-600">
+      <summary className="cursor-pointer font-medium text-alaska-blue">Choose another flight</summary>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <label className="space-y-1">
+          <span className="block">Tracker flight date</span>
+          <input type="date" value={date} disabled={disabled}
+            onChange={event => setDate(event.target.value)} className="block rounded-lg border border-slate-200 px-2 py-1" />
+        </label>
+        <label className="min-w-0 flex-1 space-y-1">
+          <span className="block">Tracker flight</span>
+          <select value={options.some(flight => flight.id === value) ? value : ''} disabled={disabled}
+            onChange={event => onChange(event.target.value)} className="block w-full rounded-lg border border-slate-200 px-2 py-1">
+            <option value="">{options.length ? 'Select a flight' : 'No available flights on this date'}</option>
+            {options.map(flight => (
+              <option key={flight.id} value={flight.id}>
+                {flight.flightNumber || 'Flight'} · {flight.origin} → {flight.destination} · {(flight.statusPoints ?? 0).toLocaleString()} SP
+              </option>
+            ))}
+          </select>
+        </label>
+        {value && <button type="button" disabled={disabled} onClick={() => onChange('')} className="pb-1 text-alaska-blue hover:underline">Clear choice</button>}
+      </div>
+    </details>
+  )
+}
+
 export default function AlaskaReconciliation({ activities, year, backup, onApply, onRestore }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
   const [selected, setSelected] = useState({})
+  const [manualChoices, setManualChoices] = useState({})
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [restoreId, setRestoreId] = useState(null)
@@ -29,6 +60,7 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
     event.target.value = ''
     setReport(null)
     setSelected({})
+    setManualChoices({})
     setNotice('')
     setError('')
     setReading(true)
@@ -52,8 +84,17 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
   } : null
   const comparison = scopedReport ? compareAlaskaActivity(scopedReport, activities) : null
 
-  const selectedRows = comparison?.rows.filter(row => row.change && selected[row.id]) || []
-  const difference = selectedRows.reduce((total, row) => total + row.points - (row.trackerPoints ?? row.suggestedFlight?.statusPoints ?? 0), 0)
+  const available = comparison?.manualFlightOptions || []
+  const actionRows = (comparison?.rows || []).filter(row => row.change || row.canChooseFlight && available.length)
+    .map(row => {
+      const chosen = row.canChooseFlight ? available.find(flight => flight.id === manualChoices[row.id]) : undefined
+      const change = chosen ? { activity: chosen, data: { statusPoints: row.points, alaskaFlightKey: row.key } } : row.change
+      return { ...row, chosen, change }
+    })
+  const selectedRows = actionRows.filter(row => row.change && selected[row.id])
+  const selectedFlightIds = selectedRows.flatMap(row => row.change.activity ? [row.change.activity.id] : [])
+  const duplicateSelection = new Set(selectedFlightIds).size !== selectedFlightIds.length
+  const difference = selectedRows.reduce((total, row) => total + row.points - (row.change.activity?.statusPoints ?? 0), 0)
 
   async function save(restore = false) {
     setSaving(true)
@@ -63,6 +104,7 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
       if (restore) await onRestore(restoreId)
       else await onApply(selectedRows.map(row => row.change), backup?.id ?? null)
       setSelected({})
+      setManualChoices({})
       setRestoreId(null)
       setNotice(restore ? 'Last Alaska CSV changes restored.' : 'Selected changes saved with a backup.')
     } catch (error) {
@@ -123,29 +165,41 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
               </p>
             )}
           </div>
-          {onApply && comparison.rows.some(row => row.change) && (
+          {onApply && actionRows.length > 0 && (
             <section className="rounded-xl border border-slate-200 p-3 text-sm">
               <h3 className="font-semibold text-slate-800">Apply Alaska credits</h3>
               <p className="mt-1 text-slate-600">Select the flight corrections and missing partner credits you recognize. Each update saves a backup and replaces the previous Alaska CSV backup.</p>
               <ul className="mt-2 divide-y divide-slate-100">
-                {comparison.rows.filter(row => row.change).map(row => (
+                {actionRows.map(row => (
                   <li key={row.id} className="py-2">
                     <label className="flex items-start gap-2">
-                      <input type="checkbox" className="mt-1" checked={!!selected[row.id]} disabled={saving}
+                      <input type="checkbox" className="mt-1" checked={!!selected[row.id]} disabled={saving || !row.change}
                         onChange={event => setSelected(current => ({ ...current, [row.id]: event.target.checked }))} />
                       <span>
                         <span className="block font-medium">{row.date} · {row.label}</span>
-                        <span className="text-xs text-slate-600">{row.suggestedFlight
-                          ? `Match to ${row.suggestedFlight.flightNumber} on the same route. SP: ${(row.suggestedFlight.statusPoints ?? 0).toLocaleString()} → ${row.points.toLocaleString()}`
+                        <span className="text-xs text-slate-600">{row.chosen
+                          ? `Selected: ${row.chosen.date} · ${row.chosen.flightNumber || 'Flight'} · ${row.chosen.origin} → ${row.chosen.destination} · ${(row.chosen.statusPoints ?? 0).toLocaleString()} → ${row.points.toLocaleString()} SP`
+                          : row.suggestedFlight
+                          ? `Suggested: ${row.suggestedFlight.flightNumber} · Same date and route · ${(row.suggestedFlight.statusPoints ?? 0).toLocaleString()} → ${row.points.toLocaleString()} SP`
                           : row.kind === 'flight'
-                          ? `Flight SP: ${row.trackerPoints.toLocaleString()} → ${row.points.toLocaleString()}`
+                          ? row.change ? `Flight SP: ${row.trackerPoints.toLocaleString()} → ${row.points.toLocaleString()}` : `${row.points.toLocaleString()} Alaska SP · Choose a tracker flight`
                           : `Add ${row.points.toLocaleString()} miscellaneous SP`}</span>
                       </span>
                     </label>
+                    {row.canChooseFlight && available.length > 0 && (
+                      <OtherFlightPicker row={row} value={row.chosen?.id} disabled={saving}
+                        flights={available.filter(flight => flight.id === row.chosen?.id ||
+                          !selectedRows.some(other => other.id !== row.id && other.change.activity?.id === flight.id))}
+                        onChange={id => {
+                          setManualChoices(current => ({ ...current, [row.id]: id }))
+                          setSelected(current => ({ ...current, [row.id]: !!id }))
+                        }} />
+                    )}
                   </li>
                 ))}
               </ul>
-              <button type="button" disabled={saving || !selectedRows.length || backup === undefined} onClick={() => save()}
+              {duplicateSelection && <p role="alert" className="mb-2 text-xs text-red-700">Choose each tracker flight only once.</p>}
+              <button type="button" disabled={saving || duplicateSelection || !selectedRows.length || backup === undefined} onClick={() => save()}
                 className="rounded-xl bg-alaska-blue px-4 py-2 text-white disabled:opacity-40">
                 {saving ? 'Saving…' : `Apply ${selectedRows.length} changes · ${difference >= 0 ? '+' : ''}${difference.toLocaleString()} SP`}
               </button>

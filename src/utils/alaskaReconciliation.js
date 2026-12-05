@@ -93,9 +93,9 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     cardCreditsByMonth.set(month, (cardCreditsByMonth.get(month) || 0) + 1)
   }
 
-  const flights = activities.filter(a => isFlight(a) && !isManualFlight(a) &&
-    countsTowardStatus(a, today) && a.date <= today &&
-    a.date >= report.start && a.date <= report.end)
+  const availableFlights = activities.filter(a => isFlight(a) && !isManualFlight(a) &&
+    countsTowardStatus(a, today) && a.date && a.date <= today && years.has(Number(a.date.slice(0, 4))))
+  const flights = availableFlights.filter(a => a.date >= report.start && a.date <= report.end || (a.alaskaFlightKey && report.rows.some(row => row.key === a.alaskaFlightKey)))
   const bonuses = activities.filter(activity => activity.type === 'anniversary_bonus' && activity.date <= today)
   const misc = activities.filter(activity => activity.type === 'misc')
   const miscCounts = new Map()
@@ -112,15 +112,16 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
 
   const byKey = new Map()
   const unmatchedByRoute = new Map()
-  for (const flight of flights) {
+  const manualFlightOptions = []
+  for (const flight of availableFlights) {
     const key = flightKey(flight.date, flight.flightNumber, flight.origin, flight.destination)
-    if (!key) continue
     const route = flightDayRoute(key)
     const alias = flight.alaskaFlightKey
-    const effectiveKey = !alaskaCounts.has(key) && alaskaCounts.has(alias) && flightDayRoute(alias) === route ? alias : key
-    byKey.set(effectiveKey, [...(byKey.get(effectiveKey) || []), flight])
+    const effectiveKey = alaskaCounts.has(alias) ? alias : key
+    if (effectiveKey) byKey.set(effectiveKey, [...(byKey.get(effectiveKey) || []), flight])
     if (!alaskaCounts.has(effectiveKey) && !alias) {
-      unmatchedByRoute.set(route, [...(unmatchedByRoute.get(route) || []), flight])
+      manualFlightOptions.push(flight)
+      if (route) unmatchedByRoute.set(route, [...(unmatchedByRoute.get(route) || []), flight])
     }
   }
   const unmatchedCreditsByRoute = new Map()
@@ -169,14 +170,16 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     const result = trackerPoints !== null ? (trackerPoints === row.points ? 'Match' : 'Points differ')
       : !row.key || duplicate || suggestedFlight ? 'Needs review' : 'Alaska only'
     let change = null
-    if (row.date <= today && row.status.toLowerCase() === 'credited' && row.points > 0) {
+    const positiveCredit = row.date <= today && row.status.toLowerCase() === 'credited' && row.points > 0
+    const canChooseFlight = positiveCredit && !!row.key && !flight && !duplicate
+    if (positiveCredit) {
       if (flight && trackerPoints !== row.points) change = { activity: flight, data: { statusPoints: row.points } }
       if (suggestedFlight) change = { activity: suggestedFlight, data: { statusPoints: row.points, alaskaFlightKey: row.key } }
       if (key && !existingMisc && !possibleMisc && miscCounts.get(key) === 1 && /^POINTS\.COM\s/i.test(row.label)) {
         change = { data: { type: 'misc', date: row.date, description: row.label, statusPoints: row.points, alaskaActivityKey: key } }
       }
     }
-    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, suggestedFlight }
+    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, suggestedFlight, canChooseFlight }
   }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review')
   const cardRows = rows.filter(row => row.kind === 'card')
   for (const month of cardMonths) {
@@ -197,5 +200,5 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
       totals.difference += row.trackerPoints - row.points
     }
   }
-  return { rows, cardRows, trackerOnly, totals }
+  return { rows, cardRows, trackerOnly, totals, manualFlightOptions }
 }

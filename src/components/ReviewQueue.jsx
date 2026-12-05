@@ -218,6 +218,7 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
   const [showErrors, setShowErrors] = useState(false)
   // On by default, so leaving a match unmade takes a deliberate untick.
   const [replaceManual, setReplaceManual] = useState(true)
+  const linkManualId = manualMatch && (manualMatch.manuallyFlown || replaceManual) ? manualMatch.id : null
 
   const needsReview = isFlightItem && (item.fareSource === 'estimated' || item.fareSource === 'default' || !item.fareSource)
   const fareOpts = FARE_OPTIONS[bookingType] || []
@@ -249,7 +250,7 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
     setReplaceManual(true)
   }, [item.id])
 
-  useEffect(() => { onReplaceChange?.(replaceManual && manualMatch ? manualMatch.id : null) }, [replaceManual, manualMatch?.id])
+  useEffect(() => { onReplaceChange?.(linkManualId) }, [linkManualId])
 
   useEffect(() => { if (confirmBlocked) setShowErrors(true) }, [confirmBlocked])
   useEffect(() => { onCanConfirmChange?.(canConfirm) }, [canConfirm])
@@ -257,7 +258,7 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
   function handleConfirmTap() {
     if (!canConfirm) { setShowErrors(true); return }
     if (isFlightItem) {
-      onConfirm({ bookingType, fareOption, fareLabel: selectedFare?.label || '', multiplier: selectedFare?.multiplier ?? 1, distanceMiles, statusPoints: livePoints, confirmationNumber: pnr || null, replaceManualId: replaceManual && manualMatch ? manualMatch.id : null })
+      onConfirm({ bookingType, fareOption, fareLabel: selectedFare?.label || '', multiplier: selectedFare?.multiplier ?? 1, distanceMiles, statusPoints: livePoints, confirmationNumber: pnr || null, replaceManualId: linkManualId })
     } else {
       onConfirm({})
     }
@@ -338,11 +339,12 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
             <label className="flex items-center gap-2 text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={replaceManual}
+                checked={!!linkManualId}
+                disabled={!!manualMatch.manuallyFlown}
                 onChange={e => setReplaceManual(e.target.checked)}
                 className="rounded border-slate-300 text-alaska-blue focus:ring-alaska-blue"
               />
-              <span>Replace your manual {manualMatch.origin} → {manualMatch.destination} ({manualMatch.date})</span>
+              <span>{manualMatch.manuallyFlown ? 'Link to your flown' : 'Replace your manual'} {manualMatch.origin} → {manualMatch.destination} ({manualMatch.date})</span>
             </label>
           </div>
         )}
@@ -552,7 +554,7 @@ function SwipeQueue({ pending, activities, earningMethod, onConfirm, onSkip, all
             <SwipeCardContent
               item={currentItem}
               earningMethod={earningMethod}
-              manualMatch={isFlight(currentItem) ? activities.find(m => isManualFlight(m) && findBookedMatch(m, [currentItem])) || null : null}
+              manualMatch={isFlight(currentItem) ? activities.find(m => m.manuallyFlown && findBookedMatch(m, [currentItem])) || activities.find(m => isManualFlight(m) && findBookedMatch(m, [currentItem])) || null : null}
               confirmOpacity={confirmOpacity}
               dismissOpacity={dismissOpacity}
               onConfirm={(updatedData) => doConfirm(currentItem, updatedData)}
