@@ -117,7 +117,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
         && (!activity.cardLast4 || activity.cardLast4 === statement.accountLast4))
         : date >= dates[0] && date <= dates.at(-1))
   })
-  const accountFields = accountKey ? { statementAccountKey: accountKey } : {}
+  const accountFields = accountKey ? { statementAccountKey: accountKey, cardLast4: statements[0].accountLast4 } : {}
   const replacedIds = new Set(ready.flatMap(({ key }) => review.linksByRow.get(key)
     .filter(({ id }) => !chosenIds.has(id)).map(({ id }) => id)))
   const changes = [
@@ -130,7 +130,8 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     })),
   ]
   const additions = bankOnly.filter(({ key }) => selectedAdditions[key] && !review.linksByRow.get(key).length)
-    .map(({ row }) => ({
+    .map(({ row, key }) => ({
+      rejectedPlaidIds: rejected[key] || [],
       data: { ...row, ...accountFields, type: 'card_spend', postedDate: row.date, source: 'bank_statement' },
     }))
   const changeCount = changes.length + additions.length

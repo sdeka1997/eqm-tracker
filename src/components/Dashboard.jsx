@@ -117,13 +117,14 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [statementBackup, setStatementBackup] = useState(undefined)
   const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
-  // Card spend across all years: imported Plaid IDs for deduplication, and the
-  // newest posted date as the sync cutoff. The cutoff must span years, or a
-  // sync from an older tab would re-fetch everything after that year's last
-  // entry and duplicate rows that have no Plaid ID (Teller era, statement import).
   const cardCharges = allActivities.filter(a => a.type === 'card_spend')
   const allPlaidIds = new Set(cardCharges.map(a => a.plaidTxId).filter(Boolean))
-  const latestCardDate = cardCharges.find(a => a.date)?.date || ''
+  const latestImportedCard = cardCharges.find(a => a.date && a.source !== 'bank_statement')
+  // Revisit the latest Plaid day for safe retries. Older imports may lack
+  // Plaid IDs, so begin after their last day.
+  const plaidStartDate = !latestImportedCard ? '' : latestImportedCard.plaidTxId
+    ? latestImportedCard.date
+    : new Date(Date.parse(latestImportedCard.date) + 86400000).toISOString().slice(0, 10)
 
   // Track all imported Flighty IDs across all years for deduplication
   const [allFlightyIds, setAllFlightyIds] = useState(new Set())
@@ -604,7 +605,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 <PlaidSync
                   uid={user.uid}
                   existingPlaidIds={allPlaidIds}
-                  latestCardDate={latestCardDate}
+                  latestCardDate={plaidStartDate}
+                  cardCharges={cardCharges}
+                  statementBackup={statementBackup}
                   onAddActivity={importPlaidActivity}
                   onCancel={() => setModal(null)}
                 />

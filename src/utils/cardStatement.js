@@ -144,3 +144,13 @@ export function statementRowIdentity(key) {
   const [account, ...row] = JSON.parse(signature)
   return { account, fingerprint: JSON.stringify([row, occurrence]) }
 }
+
+export function plaidStatementCandidates(transaction, activities) {
+  const ticket = transaction.airlineTicketNumber || alaskaTicketNumber(transaction.notes)
+  return activities.filter(activity => {
+    if (activity.source !== 'bank_statement' || activity.plaidTxId || activity.statementDuplicate) return false
+    if (activity.cardLast4 && transaction.cardLast4 && activity.cardLast4 !== transaction.cardLast4) return false
+    const statementTicket = activity.airlineTicketNumber || alaskaTicketNumber(activity.notes)
+    return (!ticket || !statementTicket || ticket === statementTicket) && nearbyStatementEntry(transaction, activity)
+  })
+}
