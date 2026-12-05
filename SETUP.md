@@ -58,3 +58,44 @@ npm run build
 | **Manual flights** | Real flights come from Gmail sync or Flighty. A flight added by hand is a placeholder for a trip you haven't booked: match it to the synced flight (or tick "Replace" on the review card), or it stops counting once its date passes |
 | **Earning method** | Saved in browser — switch between distance / spend / segment |
 | **Tiers** | Silver 20K · Gold 40K · Platinum 80K · Titanium 135K (2026 thresholds) |
+
+## Google sign-in on Vercel PR previews
+
+The **Authorize Vercel previews** GitHub Action registers the branch URL from Vercel's **Preview** link in Firebase. It accepts ready previews for this Vercel project on open branches in this repo. It uses Google Cloud Workload Identity Federation, which gives it a short-lived access token.
+
+A Google Cloud project administrator can run the one-time setup below in Cloud Shell or with an authenticated `gcloud` CLI.
+
+```bash
+project=atmos-tracker-11612
+pool=github-preview-auth
+provider=github
+account="vercel-preview-auth@${project}.iam.gserviceaccount.com"
+workflow_ref=sdeka1997/eqm-tracker/.github/workflows/authorize-vercel-previews.yml@refs/heads/main
+
+gcloud services enable identitytoolkit.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com --project="$project"
+project_number=$(gcloud projects describe "$project" --format='value(projectNumber)')
+
+gcloud iam service-accounts create vercel-preview-auth --project="$project"
+gcloud iam roles create vercelPreviewAuth --project="$project" \
+  --title='Vercel preview authorization' \
+  --permissions=firebaseauth.configs.get,firebaseauth.configs.update
+gcloud projects add-iam-policy-binding "$project" \
+  --member="serviceAccount:$account" --role="projects/$project/roles/vercelPreviewAuth"
+
+gcloud iam workload-identity-pools create "$pool" --project="$project" --location=global
+gcloud iam workload-identity-pools providers create-oidc "$provider" \
+  --project="$project" --location=global --workload-identity-pool="$pool" \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping='google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
+  --attribute-condition="assertion.repository_id == '1213154798' && assertion.ref == 'refs/heads/main' && assertion.workflow_ref == '$workflow_ref'"
+gcloud iam service-accounts add-iam-policy-binding "$account" --project="$project" \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$project_number/locations/global/workloadIdentityPools/$pool/attribute.repository_id/1213154798"
+
+printf 'PREVIEW_AUTH_WORKLOAD_IDENTITY_PROVIDER=projects/%s/locations/global/workloadIdentityPools/%s/providers/%s\n' "$project_number" "$pool" "$provider"
+printf 'PREVIEW_AUTH_SERVICE_ACCOUNT=%s\n' "$account"
+```
+
+Add the two printed values as repository **Variables** under **Settings → Secrets and variables → Actions**. After the workflow is on `main`, manually run **Authorize Vercel previews** once to authorize previews on existing open PRs. New ready previews are picked up when Vercel posts or updates its PR comment. Open the **Preview** link in that comment after the action succeeds.
+
+The workflow preserves existing Firebase authorized domains. Remove stale preview hostnames in Firebase Authentication settings as needed.
