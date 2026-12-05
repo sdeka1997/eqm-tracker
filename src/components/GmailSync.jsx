@@ -40,19 +40,17 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
   const defaultSinceDate = lastPoll
     ? new Date(new Date(lastPoll).getTime() - 86400000).toISOString().slice(0, 10)
     : new Date(Date.now() - 21 * 86400000).toISOString().slice(0, 10)
-  const [sinceOverride, setSinceOverride] = useState(null)
+  const [customRange, setCustomRange] = useState(null)
   const [showRange, setShowRange] = useState(false)
   const rangeId = useId()
-  // null = up to now (an open-ended sync). A set end date makes this a backfill.
-  const [untilDate, setUntilDate] = useState(null)
-  const sinceDate = sinceOverride ?? defaultSinceDate
+  const lastScanRange = useRef(null)
   // Built by hand: toLocaleDateString('en-CA') isn't reliably YYYY-MM-DD across browsers.
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
-  const rangeError = sinceDate > today || (untilDate && (untilDate < sinceDate || untilDate > today))
-    ? 'Choose a start date on or before the end of the scan.'
-    : ''
+  const range = customRange ?? { sinceDate: defaultSinceDate, untilDate: today }
+  const validRange = !!range.sinceDate && !!range.untilDate
+    && range.sinceDate <= range.untilDate && range.untilDate <= today
   const [testResult, setTestResult] = useState('')
 
   async function saveGeminiKey() {
@@ -86,8 +84,8 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
     }
   }
 
-  async function runSync(token) {
-    if (rangeError) return
+  async function runSync(token, scanRange = null) {
+    lastScanRange.current = scanRange
     setState('loading')
     setErrorMsg('')
     setTokenExpired(false)
@@ -97,8 +95,8 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
         earningMethod,
         onProgress: p => { progressRef.current = p; setProgress(p) },
         userName,
-        sinceDate,
-        untilDate,
+        sinceDate: scanRange?.sinceDate ?? defaultSinceDate,
+        untilDate: scanRange?.untilDate,
         existingSegmentsByPNR,
       })
       setDebugLog(log)
@@ -115,9 +113,9 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
         }
       }
 
-      // Custom scans can skip unread dates, so only a clean automatic scan
-      // advances the cursor used by recurring Gmail syncs.
-      if (failedBatches.length === 0 && !sinceOverride && !untilDate) {
+      // A backfill only covers its selected dates. Keep the regular cursor so
+      // the next automatic sync still scans from its previous checkpoint.
+      if (failedBatches.length === 0 && !scanRange) {
         await onPollComplete(new Date().toISOString())
       }
       setSummary({ added, cancelled, failedBatches })
@@ -138,16 +136,16 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
     const newToken = await onRefreshToken?.()
     if (newToken) {
       setCurrentToken(newToken)
-      if (tokenExpired) runSync(newToken)
+      runSync(newToken, lastScanRange.current)
     }
   }
 
-  if (!currentToken) {
+  if (!accessToken) {
     return (
       <div className="space-y-4">
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
           <p className="text-sm font-medium text-amber-800">Gmail access required</p>
-          <p className="text-xs text-amber-700 mt-1">Connect Gmail to choose a scan range.</p>
+          <p className="text-xs text-amber-700 mt-1">Click below to reconnect and retry.</p>
         </div>
         <div className="flex gap-2">
           <button onClick={onCancel} className="flex-1 border border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-medium hover:bg-slate-50">Cancel</button>
@@ -194,42 +192,40 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
           <>
             <div className="bg-slate-50 rounded-xl p-4 text-sm text-slate-600 space-y-1.5">
               <p className="font-semibold text-slate-800">What this does</p>
-              <p>Searches Gmail for flight emails in the selected range and adds flight details to your review queue.</p>
+              <p>Searches Gmail for new flight emails since your last poll, extracts flight details using Gemini AI, and adds them to your review queue.</p>
               <p className="text-xs text-slate-400">
                 {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching{' '}
                 <button type="button" aria-expanded={showRange} aria-controls={rangeId}
                   onClick={() => setShowRange(open => !open)}
                   className="underline decoration-dashed underline-offset-2 hover:text-alaska-blue"
-                  title="Change sync range">from</button>{' '}
-                {sinceDate}
-                {untilDate && ` through ${untilDate}`}
+                  title="Open custom sync range">from</button>{' '}
+                {defaultSinceDate}
               </p>
             </div>
-            <fieldset id={rangeId} hidden={!showRange} className="space-y-2 rounded-xl border border-slate-200 px-3 pb-3 text-sm text-slate-700">
-              <legend className="px-1 text-xs font-semibold">Developer tools</legend>
-              <div className="flex flex-wrap items-end gap-3">
-                <label className="space-y-1">
-                  <span className="block text-xs font-medium">Sync start date</span>
-                  <input type="date" value={sinceDate} max={untilDate || today}
-                    onChange={event => setSinceOverride(event.target.value || null)}
-                    className="w-full rounded-lg border border-slate-200 px-2 py-1.5" />
-                </label>
-                {isDev && (
+            {showRange && (
+              <fieldset id={rangeId} className="space-y-3 rounded-xl border border-slate-200 px-3 pb-3 text-sm text-slate-700">
+                <legend className="px-1 text-xs font-semibold">Developer tools · Custom sync range</legend>
+                <div className="flex flex-wrap gap-3">
                   <label className="space-y-1">
-                    <span className="block text-xs font-medium">Sync end date</span>
-                    <input type="date" value={untilDate ?? today} min={sinceDate} max={today}
-                      onChange={event => setUntilDate(event.target.value || null)}
-                      className="w-full rounded-lg border border-slate-200 px-2 py-1.5" />
+                    <span className="block text-xs font-medium">Start date</span>
+                    <input type="date" value={range.sinceDate} max={range.untilDate || today}
+                      onChange={event => setCustomRange({ ...range, sinceDate: event.target.value })}
+                      className="block rounded-lg border border-slate-200 px-2 py-1.5" />
                   </label>
-                )}
-                {(sinceOverride || untilDate) && (
-                  <button type="button" onClick={() => { setSinceOverride(null); setUntilDate(null) }}
-                    className="pb-2 text-xs font-medium text-alaska-blue hover:underline">Reset range</button>
-                )}
-              </div>
-              <p className="text-xs text-slate-500">A custom range applies to this scan only. Your regular sync date stays the same.</p>
-            </fieldset>
-            {rangeError && <p role="alert" className="text-xs text-red-700">{rangeError}</p>}
+                  <label className="space-y-1">
+                    <span className="block text-xs font-medium">End date</span>
+                    <input type="date" value={range.untilDate} min={range.sinceDate} max={today}
+                      onChange={event => setCustomRange({ ...range, untilDate: event.target.value })}
+                      className="block rounded-lg border border-slate-200 px-2 py-1.5" />
+                  </label>
+                </div>
+                {!validRange && <p role="alert" className="text-xs text-red-700">Choose a start and end date in order, through today.</p>}
+                <button type="button" disabled={!validRange} onClick={() => runSync(currentToken, range)}
+                  className="rounded-lg border border-alaska-blue px-3 py-1.5 text-xs font-semibold text-alaska-blue disabled:opacity-40">
+                  Sync selected range
+                </button>
+              </fieldset>
+            )}
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Gemini key saved</span>
               <div className="flex gap-3">
@@ -244,7 +240,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
               <button onClick={onCancel} className="flex-1 border border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-medium hover:bg-slate-50">
                 Cancel
               </button>
-              <button onClick={() => runSync(currentToken)} disabled={!!rangeError} className="flex-1 bg-alaska-teal hover:bg-teal-700 text-white py-2.5 rounded-xl text-sm font-semibold transition-colors disabled:opacity-40">
+              <button onClick={() => runSync(currentToken)} className="flex-1 bg-alaska-teal hover:bg-teal-700 text-white py-2.5 rounded-xl text-sm font-semibold transition-colors">
                 Sync from Gmail
               </button>
             </div>

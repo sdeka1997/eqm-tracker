@@ -403,7 +403,8 @@ export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, on
     : Date.now() - 21 * 86400000
   const afterClause = `after:${Math.floor(sinceMs / 1000)}`
   // The end date is inclusive: stop at local midnight at the start of the next day.
-  const untilMs = untilDate ? new Date(`${untilDate}T00:00:00`).getTime() + 86400000 : null
+  const end = untilDate ? new Date(`${untilDate}T00:00:00`) : null
+  const untilMs = end ? end.setDate(end.getDate() + 1) : null
   const beforeClause = untilMs ? ` before:${Math.floor(untilMs / 1000)}` : ''
 
   // -from:me excludes mail you sent (incl. forwards) — Gmail search spans the whole
