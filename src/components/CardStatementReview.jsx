@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react'
 import { matchCardStatement, parseCardStatement, statementCorrection } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
+import { readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
 export default function CardStatementReview({ activities, year, backup, onApply, onRestore, onClose }) {
   const [rows, setRows] = useState([])
+  const [statements, setStatements] = useState([])
+  const [reading, setReading] = useState(false)
   const [choices, setChoices] = useState({})
   const [duplicates, setDuplicates] = useState({})
   const [selectedAdditions, setSelectedAdditions] = useState({})
@@ -63,7 +66,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
   const dates = rows.map(row => row.date).sort()
   const bankCandidateIds = new Set(matches.flatMap(({ candidates }) => candidates.map(({ id }) => id)))
   const unmatchedTracker = activities.filter(activity => activity.type === 'card_spend'
-    && !activity.excludedFromCardPoints && activity.date >= dates[0] && activity.date <= dates.at(-1)
+    && !activity.excludedFromCardPoints && (statements.length
+      ? statements.some(statement => activity.date >= statement.start && activity.date <= statement.end)
+      : activity.date >= dates[0] && activity.date <= dates.at(-1))
     && !bankCandidateIds.has(activity.id))
   const updates = new Map(changes.map(({ activity, data }) => [activity.id, data]))
   const before = new Map(getCardMonths(activities, year).map(month => [month.close, month.spendPoints]))
@@ -74,17 +79,49 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     .map(month => [month.close, month.spendPoints]))
   const changedMonths = [...new Set([...before.keys(), ...after.keys()])].filter(date => (before.get(date) || 0) !== (after.get(date) || 0))
 
-  async function upload(file) {
+  async function upload(files) {
     setRows([])
+    setStatements([])
     setSelectedAdditions({})
     setChoices({})
     setDuplicates({})
     setError('')
-    if (!file) return
+    if (!files.length) return
+    setReading(true)
     try {
-      setRows(parseCardStatement(await file.text()))
+      if (files.length === 1 && /\.csv$/i.test(files[0].name)) {
+        setRows(parseCardStatement(await files[0].text()))
+        return
+      }
+      if (files.some(file => !/\.pdf$/i.test(file.name))) throw new Error('Choose Bank of America PDFs or one prepared CSV.')
+      const [{ getDocument, GlobalWorkerOptions }, { default: workerUrl }] = await Promise.all([
+        import('pdfjs-dist/legacy/build/pdf.mjs'),
+        import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
+      ])
+      GlobalWorkerOptions.workerSrc = workerUrl
+      const verified = []
+      for (const file of files) {
+        try {
+          const statement = await readBankOfAmericaStatement(new Uint8Array(await file.arrayBuffer()), getDocument)
+          if (verified.length && verified[0].accountKey !== statement.accountKey) throw new Error('Upload statements for one card account at a time.')
+          const overlap = verified.find(existing => existing.start <= statement.end && statement.start <= existing.end)
+          if (overlap) {
+            if (overlap.start === statement.start && overlap.end === statement.end
+              && JSON.stringify(overlap.rows) === JSON.stringify(statement.rows)) continue
+            throw new Error('This period overlaps another statement in the upload.')
+          }
+          verified.push(statement)
+        } catch (error) {
+          throw new Error(`${file.name}: ${error.message}`)
+        }
+      }
+      verified.sort((a, b) => a.start.localeCompare(b.start))
+      setStatements(verified)
+      setRows(verified.flatMap(statement => statement.rows))
     } catch (error) {
       setError(error.message)
+    } finally {
+      setReading(false)
     }
   }
 
@@ -131,9 +168,20 @@ export default function CardStatementReview({ activities, year, backup, onApply,
         </section>
       )}
       <label className="block space-y-2 text-slate-700">
-        <span className="block font-medium">Bank statement CSV</span>
-        <input type="file" accept=".csv,text/csv" disabled={saving} onChange={event => upload(event.target.files[0])} />
+        <span className="block font-medium">Bank of America statements</span>
+        <input type="file" accept=".pdf,.csv,application/pdf,text/csv" multiple disabled={reading || saving}
+          onChange={event => upload(Array.from(event.target.files))} />
       </label>
+      <p className="text-xs text-slate-600">Upload one or more PDFs for the same card, or one prepared CSV.</p>
+      {reading && <p role="status" className="text-slate-600">Checking statement totals…</p>}
+      {statements.length > 0 && (
+        <details className="rounded-xl border border-slate-200 px-3 py-2 text-slate-700">
+          <summary className="cursor-pointer font-medium">{statements.length} verified statement{statements.length === 1 ? '' : 's'} · Card ending in {statements[0].accountLast4}</summary>
+          <ul className="mt-2 space-y-1">
+            {statements.map(({ start, end }) => <li key={start}>{start} through {end}</li>)}
+          </ul>
+        </details>
+      )}
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {rows.length > 0 && <>
         <section className="rounded-xl border border-slate-200 bg-slate-50 p-4">
