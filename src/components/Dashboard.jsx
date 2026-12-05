@@ -348,11 +348,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             <div data-tour="points" className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
-                  <div className="text-4xl font-black text-alaska-navy">{earnedPoints.toLocaleString()}</div>
+                  <div className="text-4xl font-black text-alaska-navy">{earnedPoints.toLocaleString()} <span className="text-xl">SP</span></div>
                   <div className="text-sm text-slate-500 mt-0.5">
-                    Status Points earned in {year}
-                    {plannedPoints > 0 && (
-                      <span className="ml-1 text-slate-400">· {totalPoints.toLocaleString()} with planned</span>
+                    Estimated so far in {year}
+                    {plannedPoints !== 0 && (
+                      <span className="ml-1 text-slate-400">· {totalPoints.toLocaleString()} SP with planned</span>
                     )}
                   </div>
                 </div>
@@ -360,7 +360,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   {currentTier ? (
                     <div>
                       <div className="font-bold text-slate-800">{currentTier.name}</div>
-                      <div className="text-xs text-slate-500">Current tier</div>
+                      <div className="text-xs text-slate-500">Estimated tier</div>
                     </div>
                   ) : (
                     <div className="font-medium text-slate-400 text-sm">No tier yet</div>
@@ -385,8 +385,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                       <div key={r.label} className="flex items-center justify-between text-xs">
                         <span className="text-slate-400">{r.label}</span>
                         <span className="text-slate-600">
-                          +{r.earned.toLocaleString()} SP
-                          {r.planned > 0 && <span className="text-slate-400 ml-1">· +{r.planned.toLocaleString()} planned</span>}
+                          {r.earned > 0 ? '+' : ''}{r.earned.toLocaleString()} SP
+                          {r.planned !== 0 && <span className="text-slate-400 ml-1">· {r.planned > 0 ? '+' : ''}{r.planned.toLocaleString()} planned</span>}
                         </span>
                       </div>
                     ))}
