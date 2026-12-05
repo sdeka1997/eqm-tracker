@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useId } from 'react'
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import { syncFlightsFromGmail } from '../utils/gmailSync'
@@ -13,34 +13,6 @@ function timeAgo(isoString) {
   const hrs = Math.floor(mins / 60)
   if (hrs < 24) return `${hrs}h ago`
   return `${Math.floor(hrs / 24)}d ago`
-}
-
-// Click-to-edit date. Each complete date commits as it's entered (onChange), so
-// nothing depends on what the input reports at blur. Always open on a full date:
-// Safari draws an empty date input as a greyed-out placeholder, and editing one
-// segment of that leaves the others blank, so the value comes back ''.
-function DateField({ value, min, max, onChange, title }) {
-  const [editing, setEditing] = useState(false)
-  if (editing) {
-    return (
-      <input
-        type="date"
-        defaultValue={value}
-        min={min}
-        max={max}
-        onChange={e => { if (e.target.value) onChange(e.target.value) }}
-        onBlur={() => setEditing(false)}
-        onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur() }}
-        className="border-b border-alaska-blue bg-transparent outline-none text-xs text-slate-600 w-30"
-        autoFocus
-      />
-    )
-  }
-  return (
-    <span onClick={() => setEditing(true)} className="underline decoration-dashed cursor-pointer hover:text-alaska-blue" title={title}>
-      {value}
-    </span>
-  )
 }
 
 export default function GmailSync({ uid, accessToken, earningMethod, onAddPending, onFlagCancellation, existingSegmentsByPNR, onCancel, onRefreshToken, userName, lastPoll, onPollComplete }) {
@@ -68,14 +40,17 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
   const defaultSinceDate = lastPoll
     ? new Date(new Date(lastPoll).getTime() - 86400000).toISOString().slice(0, 10)
     : new Date(Date.now() - 21 * 86400000).toISOString().slice(0, 10)
-  const [sinceOverride, setSinceOverride] = useState(null)
-  // null = up to now (an open-ended sync). A set end date makes this a backfill.
-  const [untilDate, setUntilDate] = useState(null)
-  const sinceDate = sinceOverride ?? defaultSinceDate
+  const [customRange, setCustomRange] = useState(null)
+  const [showRange, setShowRange] = useState(false)
+  const rangeId = useId()
+  const lastScanRange = useRef(null)
   // Built by hand: toLocaleDateString('en-CA') isn't reliably YYYY-MM-DD across browsers.
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
+  const range = customRange ?? { sinceDate: defaultSinceDate, untilDate: today }
+  const validRange = !!range.sinceDate && !!range.untilDate
+    && range.sinceDate <= range.untilDate && range.untilDate <= today
   const [testResult, setTestResult] = useState('')
 
   async function saveGeminiKey() {
@@ -109,7 +84,8 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
     }
   }
 
-  async function runSync(token) {
+  async function runSync(token, scanRange = null) {
+    lastScanRange.current = scanRange
     setState('loading')
     setErrorMsg('')
     setTokenExpired(false)
@@ -119,8 +95,8 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
         earningMethod,
         onProgress: p => { progressRef.current = p; setProgress(p) },
         userName,
-        sinceDate,
-        untilDate,
+        sinceDate: scanRange?.sinceDate ?? defaultSinceDate,
+        untilDate: scanRange?.untilDate,
         existingSegmentsByPNR,
       })
       setDebugLog(log)
@@ -137,11 +113,9 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
         }
       }
 
-      // Advancing lastPoll past emails Gemini never managed to read would skip them
-      // forever on the next sync, so only move the marker on a clean run. A sync with
-      // an end date is a backfill of a past window; moving the marker to now would
-      // skip everything between that end date and today.
-      if (failedBatches.length === 0 && !(untilDate && untilDate < today)) {
+      // A backfill only covers its selected dates. Keep the regular cursor so
+      // the next automatic sync still scans from its previous checkpoint.
+      if (failedBatches.length === 0 && !scanRange) {
         await onPollComplete(new Date().toISOString())
       }
       setSummary({ added, cancelled, failedBatches })
@@ -162,7 +136,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
     const newToken = await onRefreshToken?.()
     if (newToken) {
       setCurrentToken(newToken)
-      runSync(newToken)
+      runSync(newToken, lastScanRange.current)
     }
   }
 
@@ -220,26 +194,38 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
               <p className="font-semibold text-slate-800">What this does</p>
               <p>Searches Gmail for new flight emails since your last poll, extracts flight details using Gemini AI, and adds them to your review queue.</p>
               <p className="text-xs text-slate-400">
-                {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching from{' '}
-                <DateField
-                  value={sinceDate}
-                  max={untilDate || today}
-                  onChange={setSinceOverride}
-                  title="Click to change start date"
-                />
-                {/* End date is a debugging tool for backfilling a past window — localhost only, like the debug log. */}
-                {isDev && <>
-                  {' '}to{' '}
-                  <DateField
-                    value={untilDate ?? today}
-                    min={sinceDate}
-                    max={today}
-                    onChange={setUntilDate}
-                    title="Click to change end date"
-                  />
-                </>}
+                {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching{' '}
+                <button type="button" aria-expanded={showRange} aria-controls={rangeId}
+                  onClick={() => setShowRange(open => !open)}
+                  className="underline decoration-dashed underline-offset-2 hover:text-alaska-blue"
+                  title="Open custom sync range">from</button>{' '}
+                {defaultSinceDate}
               </p>
             </div>
+            {showRange && (
+              <fieldset id={rangeId} className="space-y-3 rounded-xl border border-slate-200 px-3 pb-3 text-sm text-slate-700">
+                <legend className="px-1 text-xs font-semibold">Developer tools · Custom sync range</legend>
+                <div className="flex flex-wrap gap-3">
+                  <label className="space-y-1">
+                    <span className="block text-xs font-medium">Start date</span>
+                    <input type="date" value={range.sinceDate} max={range.untilDate || today}
+                      onChange={event => setCustomRange({ ...range, sinceDate: event.target.value })}
+                      className="block rounded-lg border border-slate-200 px-2 py-1.5" />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="block text-xs font-medium">End date</span>
+                    <input type="date" value={range.untilDate} min={range.sinceDate} max={today}
+                      onChange={event => setCustomRange({ ...range, untilDate: event.target.value })}
+                      className="block rounded-lg border border-slate-200 px-2 py-1.5" />
+                  </label>
+                </div>
+                {!validRange && <p role="alert" className="text-xs text-red-700">Choose a start and end date in order, through today.</p>}
+                <button type="button" disabled={!validRange} onClick={() => runSync(currentToken, range)}
+                  className="rounded-lg border border-alaska-blue px-3 py-1.5 text-xs font-semibold text-alaska-blue disabled:opacity-40">
+                  Sync selected range
+                </button>
+              </fieldset>
+            )}
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Gemini key saved</span>
               <div className="flex gap-3">
