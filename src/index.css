@@ -16,3 +16,80 @@ body {
 input, select, textarea {
   font-size: 16px !important;
 }
+
+:root { color-scheme: light; }
+
+.theme-select {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+.tracker-header .theme-select {
+  background: #173c58;
+  border-color: #6a879d;
+  color: #f8fafc;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --page: #0c1421;
+  --surface: #141f30;
+  --subtle: #1a283b;
+  --hover: #24354b;
+  --line: #33465f;
+  --primary-text: #e7eef8;
+  --secondary-text: #bdcadd;
+  --muted-text: #9cacc2;
+  --link: #8cc7ff;
+}
+
+[data-theme='dark'] body { background: var(--page); color: var(--primary-text); }
+[data-theme='dark'] .tracker-header { background: #10243a; border-bottom: 1px solid var(--line); }
+[data-theme='dark'] .theme-select { background: var(--subtle); border-color: var(--line); color: var(--primary-text); }
+
+[data-theme='dark'] .bg-white { background-color: var(--surface); }
+[data-theme='dark'] .bg-white\/70 { background-color: rgb(20 31 48 / .88); }
+[data-theme='dark'] .bg-slate-100 { background-color: var(--page); }
+[data-theme='dark'] :is(.bg-slate-50, .bg-slate-100\/70) { background-color: var(--subtle); }
+[data-theme='dark'] .bg-slate-200 { background-color: var(--line); }
+[data-theme='dark'] :is(.hover\:bg-slate-50, .hover\:bg-slate-100, .hover\:bg-white):hover { background-color: var(--hover); }
+[data-theme='dark'] :is(.border-slate-100, .border-slate-200, .border-slate-300) { border-color: var(--line); }
+[data-theme='dark'] :is(.divide-slate-50, .divide-slate-100) > :not([hidden]) ~ :not([hidden]) { border-color: var(--line); }
+
+[data-theme='dark'] :is(.text-slate-700, .text-slate-800) { color: var(--primary-text); }
+[data-theme='dark'] :is(.text-slate-500, .text-slate-600) { color: var(--secondary-text); }
+[data-theme='dark'] :is(.text-slate-300, .text-slate-400) { color: var(--muted-text); }
+[data-theme='dark'] :is(.text-alaska-blue, .text-alaska-navy, .text-blue-600, .text-blue-700, .text-sky-600),
+[data-theme='dark'] .hover\:text-alaska-blue:hover { color: var(--link); }
+[data-theme='dark'] .border-alaska-blue { border-color: #69abeb; }
+[data-theme='dark'] :is(.bg-alaska-blue\/5, .bg-alaska-blue\/20, .bg-blue-50, .bg-sky-100) { background-color: #182f4b; }
+[data-theme='dark'] .border-blue-200 { border-color: #365578; }
+[data-theme='dark'] .from-alaska-navy { --tw-gradient-from: #0b1524 var(--tw-gradient-from-position); --tw-gradient-to: rgb(11 21 36 / 0) var(--tw-gradient-to-position); }
+[data-theme='dark'] .to-alaska-blue { --tw-gradient-to: #173d61 var(--tw-gradient-to-position); }
+
+[data-theme='dark'] :is(.bg-amber-50, .bg-amber-50\/50, .bg-amber-100, .bg-yellow-100) { background-color: #382919; }
+[data-theme='dark'] :is(.text-amber-600, .text-amber-700, .text-amber-700\/80, .text-amber-800, .text-yellow-600) { color: #f6cc82; }
+[data-theme='dark'] .border-amber-200 { border-color: #715333; }
+
+[data-theme='dark'] :is(.bg-green-50, .bg-green-50\/50, .bg-green-100, .bg-alaska-teal\/5) { background-color: #17362f; }
+[data-theme='dark'] :is(.text-green-600, .text-green-600\/70, .text-green-700, .text-green-800, .text-emerald-700, .text-alaska-teal),
+[data-theme='dark'] .hover\:text-alaska-teal:hover { color: #8fe2bf; }
+[data-theme='dark'] .bg-alaska-teal.text-white { background-color: #14665e; }
+[data-theme='dark'] .bg-alaska-teal.text-white.hover\:bg-teal-700:hover { background-color: #17544e; }
+[data-theme='dark'] .border-green-200,
+[data-theme='dark'] .divide-green-100 > :not([hidden]) ~ :not([hidden]) { border-color: #365f53; }
+
+[data-theme='dark'] :is(.bg-red-50, .bg-red-100),
+[data-theme='dark'] .hover\:bg-red-50:hover { background-color: #43252f; }
+[data-theme='dark'] :is(.text-red-400, .text-red-500, .text-red-600, .text-red-700) { color: #ffabb7; }
+[data-theme='dark'] .border-red-200 { border-color: #75414e; }
+[data-theme='dark'] .bg-purple-100 { background-color: #32264b; }
+[data-theme='dark'] .text-purple-600 { color: #d7bcff; }
+
+[data-theme='dark'] :is(input:not([type='checkbox']):not([type='radio']), textarea, select):not([class*='bg-']) {
+  background-color: var(--subtle);
+  color: var(--primary-text);
+}
+[data-theme='dark'] :is(input, textarea)::placeholder { color: var(--muted-text); }
+[data-theme='dark'] :is(input[type='checkbox'], input[type='radio']) { accent-color: #8cc7ff; }

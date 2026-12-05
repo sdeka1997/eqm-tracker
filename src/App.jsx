@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, GoogleAuthProvider } from
 import { auth, googleProvider } from './firebase'
 import Dashboard from './components/Dashboard'
 import Spinner from './components/Spinner'
+import ThemeSelect from './components/ThemeSelect'
 import { DEMO_USER, resetDemo } from './demo/demoStore'
 
 const DEMO_KEY = 'atmos_demo'
@@ -81,7 +82,8 @@ export default function App() {
   if (!user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-alaska-navy to-alaska-blue">
-        <div className="bg-white rounded-2xl shadow-2xl p-10 max-w-sm w-full mx-4 text-center">
+        <div className="relative bg-white rounded-2xl shadow-2xl p-10 max-w-sm w-full mx-4 text-center">
+          <div className="absolute right-3 top-3"><ThemeSelect /></div>
           <div className="text-5xl mb-4">✈️</div>
           <h1 className="text-2xl font-bold text-alaska-navy mb-1">Atmos Tracker</h1>
           <p className="text-slate-500 text-sm mb-8">See where your Alaska status will land, counting the trips you've already booked</p>
