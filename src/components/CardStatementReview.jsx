@@ -1,3 +1,4 @@
+import StatementMatchSearch from './StatementMatchSearch'
 import ReconciliationUpload from './ReconciliationUpload'
 import { useMemo, useState } from 'react'
 import { alaskaTicketNumber, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, sameStatementAmount, statementCorrection } from '../utils/cardStatement'
@@ -59,7 +60,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
             && nearbyStatementEntry(row, activity)))
       })],
     }))
-    return { available, items, aligned: statementRows.length - pending.length }
+    return { available, ledger, statementRows, items, aligned: statementRows.length - pending.length }
   }, [rows, activities, accountKey, statements])
 
   const reserved = new Set(Object.values(choices).filter(Boolean))
@@ -78,6 +79,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
       && (!reserved.has(activity.id) || activity.id === choices[key]))
     const suggested = available.filter(activity => !blocked.includes(activity.id)
       && (candidates.includes(activity) || activity.id === deferred[key]))
+      .sort((a, b) => Number(strong.includes(b)) - Number(strong.includes(a))
+        || Math.abs(Date.parse(a.postedDate || a.date) - Date.parse(row.date))
+          - Math.abs(Date.parse(b.postedDate || b.date) - Date.parse(row.date)))
     const candidate = strong.length === 1 && strong[0]
     const automatic = candidate && suggested.includes(candidate) && candidateCount.get(candidate.id) === 1
       && (ticketMatch || suggested.length === 1)
@@ -282,17 +286,11 @@ export default function CardStatementReview({ activities, year, backup, onApply,
                 const sameName = activity?.notes === row.notes
                 const trackerDate = activity?.postedDate || activity?.date
                 const correction = activity && statementCorrection(row, activity)
-                const trackerOptions = available.filter(({ id }) => id === activity?.id
-                  || (!chosenIds.has(id) && (activity || !suggested.some(candidate => candidate.id === id))))
-                const trackerPicker = trackerOptions.length > (activity ? 1 : 0) && (
-                  <select aria-label={`Tracker match for ${row.notes}, ${money.format(row.amount)}, posted ${row.date}`}
-                    className="max-w-full rounded-lg border border-slate-200 p-1" value={activity?.id || ''}
-                    disabled={saving} onChange={event => event.target.value ? choose(key, event.target.value) : defer(key, activity?.id)}>
-                    <option value="">{activity ? 'Leave for review' : 'Choose a tracker match'}</option>
-                    {trackerOptions.map(candidate => (
-                      <option key={candidate.id} value={candidate.id}>{describeActivity(candidate)}{rejected[key]?.includes(candidate.id) ? ' · Rejected earlier' : ''}</option>
-                    ))}
-                  </select>
+                const trackerPicker = (
+                  <StatementMatchSearch label={activity || suggested.length ? 'Find another ledger match' : 'Find a ledger match'}
+                    source={row} entries={review.ledger}
+                    canMatch={candidate => candidate.id !== activity?.id && available.includes(candidate) && !chosenIds.has(candidate.id)}
+                    onMatch={candidate => choose(key, candidate.id)} disabled={saving} />
                 )
                 return (
                   <div key={key} className="space-y-2 py-2.5">
@@ -310,7 +308,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
                     {activity && <details className="text-xs text-slate-600">
                       <summary className="cursor-pointer text-alaska-blue">Edit match</summary>
                       <p className="mt-2">Tracker · {describeActivity(activity)}</p>
-                      {trackerPicker && <div className="mt-2">{trackerPicker}</div>}
+                      <div className="mt-2">{trackerPicker}</div>
                       <div className="mt-2 flex flex-wrap gap-3">
                         <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
                           onClick={() => defer(key, activity.id)}>Leave for review</button>
@@ -336,12 +334,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
                         ))}
                       </ul>
                     )}
-                    {!activity && (unmatched || trackerPicker) && (
-                      <details className="text-xs">
-                        <summary className="cursor-pointer font-medium text-alaska-blue">{unmatched ? 'Find a ledger match' : 'Find another ledger match'}</summary>
-                        <div className="mt-2">{trackerPicker || <p className="text-slate-600">No available ledger entries with the same amount.</p>}</div>
-                      </details>
-                    )}
+                    {!activity && trackerPicker}
                     {unmatched && !row.excludedFromCardPoints && (
                       <label className="flex items-start gap-2">
                         <input type="checkbox" className="mt-1" disabled={saving} checked={!!selectedAdditions[key]}
@@ -364,19 +357,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
               return (
                 <div key={activity.id} className="space-y-2 py-2">
                   <p><strong>Tracker</strong> · {describeActivity(activity)}</p>
-                  <details className="text-xs">
-                    <summary className="cursor-pointer font-medium text-alaska-blue">Find a statement match</summary>
-                    <div className="mt-2">
-                      {statementOptions.length ? <select aria-label={`Statement match for ${describeActivity(activity)}`} value=""
-                          className="max-w-full rounded-lg border border-slate-200 p-1" disabled={saving}
-                          onChange={event => choose(event.target.value, activity.id)}>
-                          <option value="">Choose a statement match</option>
-                          {statementOptions.map(({ key, row }) => (
-                            <option key={key} value={key}>{row.date} · {row.notes} · {money.format(row.amount)}</option>
-                          ))}
-                      </select> : <p className="text-slate-600">No available statement transactions with the same amount.</p>}
-                    </div>
-                  </details>
+                  <StatementMatchSearch label="Find a statement match" source={activity} entries={review.statementRows}
+                    canMatch={row => statementOptions.some(({ key }) => key === row.statementMatchKey)}
+                    onMatch={row => choose(row.statementMatchKey, activity.id)} disabled={saving} />
                   <label className="flex items-start gap-2">
                     <input type="checkbox" className="mt-1" disabled={saving || !!activity.plannedAs}
                       checked={!!exclusions[activity.id]}
