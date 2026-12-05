@@ -47,7 +47,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCardCorrections, restoreCardCorrections } = useActivities(user.uid, year)
+  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -109,12 +109,14 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
       setStatementBackup(snap.data()?.cardStatementBackup ?? null)
+      setAlaskaBackup(snap.data()?.alaskaActivityBackup ?? null)
     })
   }, [user.uid])
 
   // Watch Plaid connection state
   const [plaidConnected, setPlaidConnected] = useState(false)
   const [statementBackup, setStatementBackup] = useState(undefined)
+  const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
   // Card spend across all years: imported Plaid IDs for deduplication, and the
   // newest posted date as the sync cutoff. The cutoff must span years, or a
@@ -510,10 +512,12 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             </div>
             <div className="p-5">
               {modal === 'reconciliation' && (
-                <AlaskaReconciliation activities={allActivities} year={year} />
+                <AlaskaReconciliation activities={allActivities} year={year} backup={alaskaBackup}
+                  onApply={demo ? undefined : (changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
+                  onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')} />
               )}
               {modal === 'card-review' && (
-                <CardStatementReview activities={allActivities} year={year} backup={statementBackup} onApply={applyCardCorrections} onRestore={restoreCardCorrections} onClose={() => setModal(null)} />
+                <CardStatementReview activities={allActivities} year={year} backup={statementBackup} onApply={(changes, id) => applyCorrections(changes, id, 'cardStatementBackup')} onRestore={id => restoreCorrections(id, 'cardStatementBackup')} onClose={() => setModal(null)} />
               )}
               {modal === 'flight' && (
                 <FlightForm
