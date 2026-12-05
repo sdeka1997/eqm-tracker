@@ -103,6 +103,7 @@ export function parseAlaskaActivity(text) {
 export const spendRules = [
   { id: 'periodNearest', label: 'Period · nearest' },
   { id: 'periodDown', label: 'Period · round down' },
+  { id: 'periodUp', label: 'Period · round up' },
   { id: 'transactionNearest', label: 'Each transaction · nearest' },
   { id: 'transactionDown', label: 'Each transaction · truncate' },
   { id: 'carry', label: 'Period · carry remainder' },
@@ -116,6 +117,7 @@ export function calculateSpendRules(charges, carryIn = 0) {
     points: {
       periodNearest: Math.round(total / 200),
       periodDown: Math.floor(total / 200),
+      periodUp: Math.ceil(total / 200),
       transactionNearest: cents.reduce((sum, amount) => sum + Math.sign(amount) * Math.round(Math.abs(amount) / 200), 0),
       transactionDown: cents.reduce((sum, amount) => sum + Math.trunc(amount / 200), 0),
       carry,
