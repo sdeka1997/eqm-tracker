@@ -72,19 +72,26 @@ export function useActivities(uid, year) {
     const userRef = doc(db, 'users', uid)
     const backupId = crypto.randomUUID()
     await runTransaction(db, async transaction => {
-      const refs = changes.map(({ activity }) => doc(db, 'users', uid, 'activities', activity.id))
+      const activityCollection = collection(db, 'users', uid, 'activities')
+      const refs = changes.map(({ activity }) => activity
+        ? doc(activityCollection, activity.id)
+        : doc(activityCollection))
       const [user, ...snapshots] = await Promise.all([userRef, ...refs].map(ref => transaction.get(ref)))
       if ((user.data()?.cardStatementBackup?.id ?? null) !== previousBackupId) {
         throw new Error('The saved backup changed. Review the current backup and try again.')
       }
       const entries = changes.map(({ activity, data }, index) => {
         const saved = snapshots[index].data()
+        const after = { ...data, ...yearOf(data) }
+        if (!activity) {
+          if (saved) throw new Error('A new transaction already exists. Review the statement again.')
+          return { id: refs[index].id, created: true, after }
+        }
         const fields = ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate']
         if (!saved || fields.some(field => saved[field] !== activity[field])
           || (data.statementDuplicate && saved.plannedAs)) {
           throw new Error('A transaction changed while you were reviewing. Reload the statement and review again.')
         }
-        const after = { ...data, ...yearOf(data) }
         const before = Object.fromEntries(Object.keys(after).filter(key => saved[key] !== undefined)
           .map(key => [key, saved[key]]))
         return { id: activity.id, before, after }
@@ -95,7 +102,10 @@ export function useActivities(uid, year) {
       } else {
         transaction.set(userRef, { cardStatementBackup: { id: backupId, savedAt: serverTimestamp(), entries } })
       }
-      entries.forEach(({ after }, index) => transaction.update(refs[index], after))
+      entries.forEach(({ after, created }, index) => {
+        if (created) transaction.set(refs[index], { ...after, createdAt: serverTimestamp() })
+        else transaction.update(refs[index], after)
+      })
     })
   }
 
@@ -107,10 +117,17 @@ export function useActivities(uid, year) {
 
       const refs = backup.entries.map(({ id }) => doc(db, 'users', uid, 'activities', id))
       const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)))
-      backup.entries.forEach(({ before, after }, index) => {
+      backup.entries.forEach(({ before, after, created }, index) => {
         const saved = snapshots[index].data()
         if (saved?.type !== 'card_spend' || Object.keys(after).some(key => saved[key] !== after[key])) {
           throw new Error('A backed-up transaction was edited or deleted. Restore stopped to protect your newer changes.')
+        }
+        if (created) {
+          if (Object.keys(saved).some(key => key !== 'createdAt' && !Object.hasOwn(after, key))) {
+            throw new Error('An added transaction changed after cleanup. Restore stopped to protect your newer changes.')
+          }
+          transaction.delete(refs[index])
+          return
         }
         const original = Object.fromEntries(Object.keys(after).map(key =>
           [key, Object.hasOwn(before, key) ? before[key] : deleteField()]))

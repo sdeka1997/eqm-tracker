@@ -8,6 +8,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
   const [rows, setRows] = useState([])
   const [choices, setChoices] = useState({})
   const [duplicates, setDuplicates] = useState({})
+  const [selectedAdditions, setSelectedAdditions] = useState({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [confirmRestoreId, setConfirmRestoreId] = useState(null)
@@ -40,6 +41,19 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     }
     review.push({ index, row, candidates, activity, extra })
   }
+  const bankOnly = review.filter(({ row, candidates }) => !row.excludedFromCardPoints && !candidates.length)
+    .map(item => {
+      const { row } = item
+      const nearby = activities.filter(activity => activity.type === 'card_spend' && activity.date
+        && Math.round(activity.amount * 100) === Math.round(row.amount * 100)
+        && Math.abs(Date.parse(activity.date) - Date.parse(row.date)) <= 7 * 86400000)
+      return { ...item, nearby }
+    })
+  const additions = bankOnly.filter(({ index, nearby }) => selectedAdditions[index] && !nearby.length)
+    .map(({ row }) => ({
+      data: { ...row, type: 'card_spend', postedDate: row.date, source: 'bank_statement' },
+    }))
+  const changeCount = changes.length + additions.length
   const dates = rows.map(row => row.date).sort()
   const bankCandidateIds = new Set(matches.flatMap(({ candidates }) => candidates.map(({ id }) => id)))
   const unmatchedTracker = activities.filter(activity => activity.type === 'card_spend'
@@ -47,12 +61,16 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     && !bankCandidateIds.has(activity.id))
   const updates = new Map(changes.map(({ activity, data }) => [activity.id, data]))
   const before = new Map(getCardMonths(activities, year).map(month => [month.close, month.spendPoints]))
-  const after = new Map(getCardMonths(activities.map(activity => ({ ...activity, ...updates.get(activity.id) })), year)
+  const after = new Map(getCardMonths([
+    ...activities.map(activity => ({ ...activity, ...updates.get(activity.id) })),
+    ...additions.map(({ data }) => data),
+  ], year)
     .map(month => [month.close, month.spendPoints]))
   const changedMonths = [...new Set([...before.keys(), ...after.keys()])].filter(date => (before.get(date) || 0) !== (after.get(date) || 0))
 
   async function upload(file) {
     setRows([])
+    setSelectedAdditions({})
     setChoices({})
     setDuplicates({})
     setError('')
@@ -68,7 +86,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     setSaving(true)
     setError('')
     try {
-      await onApply(changes, backup?.id ?? null)
+      await onApply([...changes, ...additions], backup?.id ?? null)
       onClose()
     } catch (error) {
       setError(error.message)
@@ -133,7 +151,6 @@ export default function CardStatementReview({ activities, year, backup, onApply,
         {[
           { label: 'Proposed corrections', items: review.filter(item => item.activity && statementCorrection(item.row, item.activity) && item.candidates.length === 1) },
           { label: 'Matches to review', items: review.filter(item => item.candidates.length && (item.candidates.length !== 1 || !item.activity)) },
-          { label: 'Bank transactions without a suggested tracker match', items: review.filter(item => !item.candidates.length && !item.row.excludedFromCardPoints) },
         ].filter(group => group.items.length > 0).map(({ label, items }) => (
           <details key={label} className="rounded-xl border border-slate-200 px-3 py-2">
             <summary className="cursor-pointer font-medium">{label} ({items.length})</summary>
@@ -173,6 +190,26 @@ export default function CardStatementReview({ activities, year, backup, onApply,
             </div>
           </details>
         ))}
+        {bankOnly.length > 0 && (
+          <details className="rounded-xl border border-slate-200 px-3 py-2">
+            <summary className="cursor-pointer font-medium">Missing bank transactions ({bankOnly.length})</summary>
+            <p className="mt-2 text-slate-600">Select the charges or refunds you confirmed are missing.</p>
+            <ul className="mt-2 max-h-80 divide-y divide-slate-100 overflow-y-auto">
+              {bankOnly.map(({ index, row, nearby }) => (
+                <li key={index} className="py-2">
+                  <label className="flex items-start gap-2">
+                    <input type="checkbox" className="mt-1" disabled={saving || nearby.length > 0}
+                      checked={!nearby.length && !!selectedAdditions[index]}
+                      onChange={event => setSelectedAdditions(current => ({ ...current, [index]: event.target.checked }))}
+                    />
+                    <span>{row.date} · {row.notes} · {money.format(row.amount)}</span>
+                  </label>
+                  {nearby.length > 0 && <p className="ml-5 text-amber-800">Same amount in tracker nearby · {nearby.map(activity => `${activity.date} ${activity.notes || 'Card spend'}`).join(' / ')}</p>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {!!unmatchedTracker.length && (
           <details className="text-slate-700">
             <summary className="cursor-pointer">{unmatchedTracker.length} tracker transactions with no suggested bank match</summary>
@@ -181,10 +218,10 @@ export default function CardStatementReview({ activities, year, backup, onApply,
             </ul>
           </details>
         )}
-        {changes.length > 0 && <p className="text-slate-600">Apply saves the corrections and creates a backup. Each new cleanup replaces the previous backup.</p>}
-        <button type="button" disabled={!changes.length || saving || backup === undefined} onClick={apply}
+        {changeCount > 0 && <p className="text-slate-600">Apply saves the corrections and creates a backup. Each new cleanup replaces the previous backup.</p>}
+        <button type="button" disabled={!changeCount || saving || backup === undefined} onClick={apply}
           className="rounded-xl bg-alaska-blue px-4 py-2 text-white disabled:opacity-40">
-          {saving ? 'Applying…' : `Apply ${changes.length} changes`}
+          {saving ? 'Applying…' : `Apply ${changeCount} changes`}
         </button>
       </>}
     </div>
