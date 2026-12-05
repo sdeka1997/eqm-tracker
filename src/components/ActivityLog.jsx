@@ -8,7 +8,7 @@ import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
 
-function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onSave, onDelete, onClose }) {
+function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onSave, onMarkFlown, onDelete, onClose }) {
   useEscapeClose(onClose)
   const [distanceMiles, setDistanceMiles] = useState(flight.distanceMiles || 0)
   const [bookingType, setBookingType] = useState(flight.bookingType || '')
@@ -17,13 +17,15 @@ function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onS
   const [flightNumber, setFlightNumber] = useState(flight.flightNumber || '')
   const [editingFlightNumber, setEditingFlightNumber] = useState(false)
   const [date, setDate] = useState(flight.date || '')
+  const [savingFlown, setSavingFlown] = useState(false)
+  const [saveError, setSaveError] = useState('')
 
   const fareOpts = FARE_OPTIONS[bookingType] || []
   const selectedFare = fareOpts.find(o => o.value === fareOption) || fareOpts[0]
-  const livePoints = calculateFlightPoints({ earningMethod, distanceMiles, bookingType, fareOption })
+  const livePoints = flight.alaskaFlightKey ? flight.statusPoints ?? 0 : calculateFlightPoints({ earningMethod, distanceMiles, bookingType, fareOption })
 
-  function handleSave() {
-    onSave({
+  function flightUpdates() {
+    return {
       distanceMiles,
       bookingType,
       fareOption,
@@ -33,7 +35,18 @@ function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onS
       confirmationNumber: pnr || null,
       flightNumber: flightNumber.toUpperCase().trim() || null,
       ...(editableDate && date ? { date } : {}),
-    })
+    }
+  }
+
+  async function markFlown() {
+    setSavingFlown(true)
+    setSaveError('')
+    try {
+      await onMarkFlown(flightUpdates())
+    } catch (error) {
+      setSaveError(error.message)
+      setSavingFlown(false)
+    }
   }
 
   return (
@@ -89,8 +102,18 @@ function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onS
             </div>
           )}
           {renderExtra?.({ date })}
+          {onMarkFlown && date && isManualFlightOverdue({ ...flight, date }) && (
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+              <p className="text-xs text-slate-600">Confirm the flight details and SP above to count this flight in your estimate.</p>
+              <button type="button" onClick={markFlown} disabled={savingFlown || !bookingType}
+                className="rounded-lg border border-alaska-blue px-3 py-1.5 text-sm font-semibold text-alaska-blue disabled:opacity-40">
+                {savingFlown ? 'Saving…' : 'Mark as flown'}
+              </button>
+              {saveError && <p role="alert" className="text-xs text-red-700">{saveError}</p>}
+            </div>
+          )}
         </div>
-        <ModalFooter onDelete={onDelete} onCancel={onClose} onSave={handleSave} saveDisabled={!bookingType} />
+        <ModalFooter onDelete={onDelete} onCancel={onClose} onSave={() => onSave(flightUpdates())} saveDisabled={!bookingType || savingFlown} />
     </Modal>
   )
 }
@@ -132,7 +155,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
   }
 
   function renderMatchSection(manual, { date }) {
-    const synced = flights.filter(f => !isManualFlight(f) && !f.plannedAs)
+    const synced = flights.filter(f => f.importedFrom && !f.plannedAs)
     return (
       <>
         {isManualFlightOverdue(manual) && (
@@ -164,7 +187,11 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
           <span className="text-green-600/70"> · {p.date}</span>
         </span>
         <button
-          onClick={async () => { await onAdd(p); await onUpdate(flight.id, { plannedAs: null }); setEditing(null) }}
+          onClick={async () => {
+            await onAdd(p.manuallyFlown ? { ...p, manuallyFlown: false, alaskaFlightKey: null } : p)
+            await onUpdate(flight.id, { plannedAs: null })
+            setEditing(null)
+          }}
           className="shrink-0 text-alaska-blue hover:underline font-medium"
         >
           Unmatch
@@ -185,6 +212,15 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
             ? ({ date }) => renderMatchSection(editingFlight, { date })
             : editingFlight.plannedAs ? () => renderMatchedBanner(editingFlight) : undefined}
           onSave={updates => { onUpdate(editingFlight.id, updates); setEditing(null) }}
+          onMarkFlown={isManualFlight(editingFlight) ? async updates => {
+            const alreadyLogged = flights.some(f => f.id !== editingFlight.id && !isManualFlight(f)
+              && f.date === updates.date && f.origin === editingFlight.origin && f.destination === editingFlight.destination
+              && (!f.flightNumber || !updates.flightNumber
+                || f.flightNumber.replace(/\s/g, '').toUpperCase() === updates.flightNumber.replace(/\s/g, '').toUpperCase()))
+            if (alreadyLogged) throw new Error('A flight with these details is already in your log. Match the projection to it instead.')
+            await onUpdate(editingFlight.id, { ...updates, manuallyFlown: true, countsTowardStatus: true })
+            setEditing(null)
+          } : undefined}
           onDelete={() => { deleteFlight(editingFlight); setEditing(null) }}
           onClose={() => setEditing(null)}
         />
@@ -276,6 +312,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
                           <div className="text-xs text-slate-400">
                             {a.date}
                             {a.distanceMiles ? ` · ${a.distanceMiles.toLocaleString()} mi` : ''}
+                            {a.manuallyFlown && <span> · Marked as flown</span>}
                             {isOverdue && <span className="ml-1.5 font-medium text-amber-600">· Overdue</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to your manual ${a.plannedAs.origin} → ${a.plannedAs.destination} (${a.plannedAs.date})`}>✓</span>}
                             {isManual && isProjectionAwaitingMatch(a) && <span className="ml-1.5 font-medium text-amber-600">· Awaiting match</span>}

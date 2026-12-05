@@ -389,8 +389,11 @@ function capEmails(records) {
 // Returns true if every segment in newSegs already exists in existingSegs (reminder check).
 function isSubset(newSegs, existingSegs) {
   if (newSegs.length === 0) return false
-  const existingKeys = new Set(existingSegs.map(s => `${s.origin}|${s.destination}|${s.date}`))
-  return newSegs.every(s => existingKeys.has(`${s.origin}|${s.destination}|${s.date}`))
+  return newSegs.every(segment => existingSegs.some(existing =>
+    existing.origin === segment.origin && existing.destination === segment.destination
+    && existing.date === segment.date
+    && (!existing.flightNumber || !segment.flightNumber
+      || existing.flightNumber.replace(/\s/g, '').toUpperCase() === segment.flightNumber.replace(/\s/g, '').toUpperCase())))
 }
 
 // ── Main export ───────────────────────────────────────────────────────────────
@@ -691,7 +694,7 @@ export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, on
     const addedSegs = []
     for (const seg of segments) {
       const flightKey = primaryPNR
-        ? `${primaryPNR}|${seg.origin}|${seg.destination}`
+        ? `${primaryPNR}|${seg.origin}|${seg.destination}|${seg.date}`
         : `${seg.flightNumber}|${seg.date}`
       if (seenFlightKeys.has(flightKey)) continue
       seenFlightKeys.add(flightKey)

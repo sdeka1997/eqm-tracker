@@ -218,6 +218,7 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
   const [showErrors, setShowErrors] = useState(false)
   // On by default, so leaving a match unmade takes a deliberate untick.
   const [replaceManual, setReplaceManual] = useState(true)
+  const linkManualId = !item.gmailReplacement && manualMatch && (manualMatch.manuallyFlown || replaceManual) ? manualMatch.id : null
 
   const needsReview = isFlightItem && (item.fareSource === 'estimated' || item.fareSource === 'default' || !item.fareSource)
   const fareOpts = FARE_OPTIONS[bookingType] || []
@@ -249,7 +250,7 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
     setReplaceManual(true)
   }, [item.id])
 
-  useEffect(() => { onReplaceChange?.(replaceManual && manualMatch ? manualMatch.id : null) }, [replaceManual, manualMatch?.id])
+  useEffect(() => { onReplaceChange?.(linkManualId) }, [linkManualId])
 
   useEffect(() => { if (confirmBlocked) setShowErrors(true) }, [confirmBlocked])
   useEffect(() => { onCanConfirmChange?.(canConfirm) }, [canConfirm])
@@ -257,7 +258,7 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
   function handleConfirmTap() {
     if (!canConfirm) { setShowErrors(true); return }
     if (isFlightItem) {
-      onConfirm({ bookingType, fareOption, fareLabel: selectedFare?.label || '', multiplier: selectedFare?.multiplier ?? 1, distanceMiles, statusPoints: livePoints, confirmationNumber: pnr || null, replaceManualId: replaceManual && manualMatch ? manualMatch.id : null })
+      onConfirm({ bookingType, fareOption, fareLabel: selectedFare?.label || '', multiplier: selectedFare?.multiplier ?? 1, distanceMiles, statusPoints: livePoints, confirmationNumber: pnr || null, replaceManualId: linkManualId })
     } else {
       onConfirm({})
     }
@@ -315,6 +316,14 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
           </div>
         </div>
 
+        {item.relatedGmailBooking && (
+          <p className="mx-4 mb-3 text-xs text-slate-600">
+            {item.gmailReplacement
+              ? `Confirm to replace ${item.gmailReplacement.flightNumber || 'the saved flight'} on ${item.gmailReplacement.date}.`
+              : 'Confirm to add this leg separately. Existing flights for this booking stay in the tracker.'}
+          </p>
+        )}
+
         {/* Flight fields — always visible */}
         {isFlightItem && (
           <div className="px-4 pb-3">
@@ -333,16 +342,17 @@ function SwipeCardContent({ item, earningMethod, manualMatch, confirmOpacity, di
         )}
 
         {/* Matching manual flight: offer to replace it with this booking */}
-        {isFlightItem && manualMatch && (
+        {isFlightItem && manualMatch && !item.gmailReplacement && (
           <div className="px-4 pb-3" onPointerDown={e => e.stopPropagation()}>
             <label className="flex items-center gap-2 text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 cursor-pointer">
               <input
                 type="checkbox"
-                checked={replaceManual}
+                checked={!!linkManualId}
+                disabled={!!manualMatch.manuallyFlown}
                 onChange={e => setReplaceManual(e.target.checked)}
                 className="rounded border-slate-300 text-alaska-blue focus:ring-alaska-blue"
               />
-              <span>Replace your manual {manualMatch.origin} → {manualMatch.destination} ({manualMatch.date})</span>
+              <span>{manualMatch.manuallyFlown ? 'Link to your flown' : 'Replace your manual'} {manualMatch.origin} → {manualMatch.destination} ({manualMatch.date})</span>
             </label>
           </div>
         )}
@@ -412,6 +422,8 @@ function SwipeQueue({ pending, activities, earningMethod, onConfirm, onSkip, all
   const startXRef = useRef(0)
   const canConfirmRef = useRef(true)
   const replaceManualRef = useRef(null)
+  const [confirmError, setConfirmError] = useState('')
+  const confirming = useRef(false)
   const [confirmBlocked, setConfirmBlocked] = useState(false)
 
   const THRESHOLD = 80
@@ -420,7 +432,7 @@ function SwipeQueue({ pending, activities, earningMethod, onConfirm, onSkip, all
   const currentItem = queue[0]
   const nextItem = queue[1]
 
-  useEffect(() => { setConfirmBlocked(false) }, [currentItem?.id])
+  useEffect(() => { setConfirmBlocked(false); setConfirmError('') }, [currentItem?.id])
 
   const prevCurrentIdRef = useRef(currentItem?.id)
   useEffect(() => {
@@ -468,23 +480,21 @@ function SwipeQueue({ pending, activities, earningMethod, onConfirm, onSkip, all
 
   const isTouch = window.matchMedia('(pointer: coarse)').matches
 
-  function doConfirm(item = currentItem, updatedData = {}) {
-    if (!item) return
-    // A swipe confirms without the card's data, so carry the replace choice over.
+  async function doConfirm(item = currentItem, updatedData = {}) {
+    if (!item || confirming.current) return
+    confirming.current = true
+    setConfirmError('')
     if (!('replaceManualId' in updatedData) && replaceManualRef.current) {
       updatedData = { ...updatedData, replaceManualId: replaceManualRef.current }
     }
-    if (isTouch) {
-      setExitDir('right')
-      setTimeout(() => {
-        setConfirmedIds(s => new Set([...s, item.id]))
-        setExitDir(null)
-        setOffsetX(0)
-        onConfirm({ ...item, ...updatedData })
-      }, 280)
-    } else {
-      setConfirmedIds(s => new Set([...s, item.id]))
-      onConfirm({ ...item, ...updatedData })
+    try {
+      await onConfirm({ ...item, ...updatedData })
+      setConfirmedIds(ids => new Set([...ids, item.id]))
+    } catch (error) {
+      setConfirmError(error.message)
+    } finally {
+      confirming.current = false
+      setOffsetX(0)
     }
   }
 
@@ -552,7 +562,7 @@ function SwipeQueue({ pending, activities, earningMethod, onConfirm, onSkip, all
             <SwipeCardContent
               item={currentItem}
               earningMethod={earningMethod}
-              manualMatch={isFlight(currentItem) ? activities.find(m => isManualFlight(m) && findBookedMatch(m, [currentItem])) || null : null}
+              manualMatch={isFlight(currentItem) ? activities.find(m => m.manuallyFlown && findBookedMatch(m, [currentItem])) || activities.find(m => isManualFlight(m) && findBookedMatch(m, [currentItem])) || null : null}
               confirmOpacity={confirmOpacity}
               dismissOpacity={dismissOpacity}
               onConfirm={(updatedData) => doConfirm(currentItem, updatedData)}
@@ -562,6 +572,7 @@ function SwipeQueue({ pending, activities, earningMethod, onConfirm, onSkip, all
               confirmBlocked={confirmBlocked}
               allowDiscard={allowDiscard}
             />
+            {confirmError && <p role="alert" className="px-4 pb-3 text-sm text-red-700">{confirmError}</p>}
           </div>
         </div>
       ) : (

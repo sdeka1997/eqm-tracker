@@ -69,6 +69,18 @@ export function useActivities(uid, year) {
   }
 
   async function applyCorrections(changes, previousBackupId, backupField) {
+    const updatedIds = changes.flatMap(({ activity }) => activity ? [activity.id] : [])
+    const creditKeys = changes.flatMap(({ data }) => data.alaskaFlightKey ? [data.alaskaFlightKey] : [])
+    if (new Set(updatedIds).size !== updatedIds.length || new Set(creditKeys).size !== creditKeys.length) {
+      throw new Error('Each flight and Alaska credit can be selected once.')
+    }
+    if (isDemoUid(uid)) {
+      for (const { activity, data } of changes) {
+        if (activity) await updateActivity(activity.id, data)
+        else await addActivity(data)
+      }
+      return
+    }
     const userRef = doc(db, 'users', uid)
     const backupId = crypto.randomUUID()
     const activityCollection = collection(db, 'users', uid, 'activities')
@@ -93,7 +105,7 @@ export function useActivities(uid, year) {
         }
         const fields = activity.type === 'card_spend'
           ? ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate']
-          : ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus', 'importedFrom']
+          : ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus', 'importedFrom', 'manuallyFlown', 'alaskaFlightKey']
         if (!saved || fields.some(field => saved[field] !== activity[field])
           || (data.statementDuplicate && saved.plannedAs)) {
           throw new Error('A transaction changed while you were reviewing. Reload the upload and review again.')
