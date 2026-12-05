@@ -6,7 +6,7 @@ import { calculateFlightPoints, FARE_OPTIONS } from './calculations'
 
 const VALID_AIRLINE_PREFIXES = new Set([
   'AS','QX','HA','AA','BA','CX','JL','AY','IB','QF','MH','UL','RJ','AT',
-  'UA','DL','WN','B6','NK','F9','G4','SY','AC','WS','LH','AF','KL','SK',
+  'UA','DL','WN','B6','NK','F9','G4','SY','AC','WS','PD','LH','AF','KL','SK',
   'SQ','NH','OZ','KE','MU','CA','CZ','EK','EY','QR','TK','LX','OS','AZ',
 ])
 
@@ -197,10 +197,14 @@ function correctPastYear(date, internalDate, emailKind) {
   return `${+m[1] + 1}-${m[2]}-${m[3]}`
 }
 
-async function extractFlightsBatch(emails, geminiKey, { userName, onRetry, models: candidateModels = GEMINI_MODELS } = {}) {
-  const numbered = emails.map((e, i) =>
-    `--- EMAIL ${i} ---\nFrom: ${e.emailFrom}\nSent: ${sentDateLabel(e.internalDate)}\nSubject: ${e.emailSubject}\n${prepareHtmlForGemini(e.emailHtml) || e.text}`
-  ).join('\n\n')
+async function extractFlightsBatch(emails, geminiKey, { userName, onRetry, retry = false, models: candidateModels = GEMINI_MODELS } = {}) {
+  const numbered = emails.map((email, index) => {
+    const html = prepareHtmlForGemini(email.emailHtml)
+    const body = retry && html && email.text
+      ? `HTML version:\n${html}\n\nPlain text version:\n${email.text}`
+      : html || email.text
+    return `--- EMAIL ${index} ---\nFrom: ${email.emailFrom}\nSent: ${sentDateLabel(email.internalDate)}\nSubject: ${email.emailSubject}\n${body}`
+  }).join('\n\n')
 
   const passengerClause = userName
     ? `The account holder's name is "${userName}" (may appear in different formats, e.g. all caps, last name first, or shortened). Prefer flights where this person is a passenger. If you cannot determine the passenger name from the email, still include the flight. Only skip a flight if you can clearly see it is for a different named passenger.`
@@ -234,6 +238,8 @@ Dates and years:
 Rules:
 - ${passengerClause}
 - Include all legs in a multi-segment itinerary for the account holder
+- A subject such as "Your flight is booked" indicates a booking. Look for its segments in the itinerary tables and look for the record locator in the subject and body.
+${retry ? '- This is a second pass on one email. Read the subject, itinerary tables, and plain text together, and check codeshare flight details. Extract only details supported by the message.' : ''}
 - Use "segments": [] for emails with no qualifying flights
 - Only list segments the traveller actually holds a reservation on. A price alert or deal email lists flights for sale, not booked ones, so its segments are []
 
@@ -344,7 +350,7 @@ ${numbered}`
           prefix: s.flightNumber.slice(0, 2).toUpperCase(),
         }))
         .filter(s => VALID_AIRLINE_PREFIXES.has(s.prefix))
-      return { cancelled, emailKind, confirmationNumbers, segments }
+      return { cancelled, emailKind, confirmationNumbers, segments, rejectedSegments: rawSegs.length - segments.length }
     })
   } catch {
     return emails.map(() => ({ cancelled: false, emailKind: 'other', confirmationNumbers: [], segments: [] }))
@@ -391,8 +397,8 @@ function isSubset(newSegs, existingSegs) {
 
 // existingSegmentsByPNR: Map<pnr, {origin, destination, date}[]> — confirmed activities keyed by PNR.
 // Used to detect reminders (subset) vs. genuine new/changed itineraries.
-export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, onProgress, userName, sinceDate, untilDate, existingSegmentsByPNR = new Map() }) {
-  onProgress?.({ step: 'Searching for emails…', current: 0, total: 0 })
+export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, onProgress, userName, sinceDate, untilDate, retryMessageId, existingSegmentsByPNR = new Map() }) {
+  if (!retryMessageId) onProgress?.({ step: 'Searching for emails…', current: 0, total: 0 })
 
   // Gmail reads `after:YYYY/MM/DD` as midnight *Pacific*, so from any timezone east of
   // that it silently drops mail received in the first hours of the chosen day (an email
@@ -403,13 +409,14 @@ export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, on
     : Date.now() - 21 * 86400000
   const afterClause = `after:${Math.floor(sinceMs / 1000)}`
   // The end date is inclusive: stop at local midnight at the start of the next day.
-  const untilMs = untilDate ? new Date(`${untilDate}T00:00:00`).getTime() + 86400000 : null
+  const end = untilDate ? new Date(`${untilDate}T00:00:00`) : null
+  const untilMs = end ? end.setDate(end.getDate() + 1) : null
   const beforeClause = untilMs ? ` before:${Math.floor(untilMs / 1000)}` : ''
 
   // -from:me excludes mail you sent (incl. forwards) — Gmail search spans the whole
   // mailbox, so a flight you forward to someone else would otherwise be treated as yours.
   const query = `(flight OR itinerary OR trip OR reservation OR boarding) -from:me -category:promotions -category:social -category:forums ${afterClause}${beforeClause}`
-  const msgIds = await searchMessages(token, query)
+  const msgIds = retryMessageId ? [{ id: retryMessageId }] : await searchMessages(token, query)
 
   const total = msgIds.length
   onProgress?.({ step: 'Fetching emails…', current: 0, total })
@@ -419,13 +426,13 @@ export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, on
   for (let i = 0; i < msgIds.length; i += FETCH_CONCURRENCY) {
     const chunk = msgIds.slice(i, i + FETCH_CONCURRENCY)
     const results = await Promise.all(chunk.map(async (msg) => {
-      const full = await gmailGet(`/users/me/messages/${msg.id}?format=full`, token)
+      const full = await gmailGet(`/users/me/messages/${encodeURIComponent(msg.id)}?format=full`, token)
       const headers = full.payload?.headers || []
       return {
         id: msg.id,
         emailSubject: headers.find(h => h.name.toLowerCase() === 'subject')?.value || '',
         emailFrom: headers.find(h => h.name.toLowerCase() === 'from')?.value || '',
-        text: extractText(full.payload),
+        text: extractText(full.payload) || full.snippet || '',
         emailHtml: extractHtml(full.payload),
         internalDate: parseInt(full.internalDate || '0'),
       }
@@ -462,7 +469,10 @@ export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, on
     try {
       batchResults = await extractFlightsBatch(batch, geminiKey, {
         userName,
-        models: geminiModels,
+        retry: !!retryMessageId,
+        models: retryMessageId
+          ? [...geminiModels].sort((a, b) => Number(a.endsWith('-lite')) - Number(b.endsWith('-lite')))
+          : geminiModels,
         onRetry: ({ model, status, waitMs, switched, reason, attempt, maxAttempts }) => {
           const statusSuffix = status ? ` (${status})` : ''
           onProgress?.({
@@ -480,6 +490,7 @@ export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, on
       failedBatches.push({ batchNum, batchTotal, emailCount: batch.length, message: e.message })
       for (const email of batch) {
         debugLog.push({
+          messageId: email.id,
           subject: email.emailSubject || '(no subject)',
           from: email.emailFrom || '',
           date: email.internalDate ? new Date(email.internalDate).toLocaleDateString() : '?',
@@ -495,11 +506,13 @@ export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, on
 
     for (let j = 0; j < batch.length; j++) {
       const email = batch[j]
-      const { cancelled, emailKind, confirmationNumbers, segments } = batchResults[j]
+      const { cancelled, emailKind, confirmationNumbers, segments, rejectedSegments } = batchResults[j]
       // Prefer whichever code matches an already-confirmed activity; otherwise use first.
       const confNum = confirmationNumbers.find(c => existingSegmentsByPNR.has(c)) || confirmationNumbers[0] || null
 
       const logEntry = {
+        messageId: email.id,
+        confirmationNumbers,
         subject: email.emailSubject || '(no subject)',
         from: email.emailFrom || '',
         date: email.internalDate ? new Date(email.internalDate).toLocaleDateString() : '?',
@@ -561,7 +574,9 @@ export async function syncFlightsFromGmail(token, geminiKey, { earningMethod, on
       // ── No segments ─────────────────────────────────────────────────────────
       if (segments.length === 0) {
         logEntry.disposition = 'no_segments'
-        logEntry.detail = 'No flight segments found by Gemini'
+        logEntry.detail = rejectedSegments
+          ? 'Gemini returned flight details that failed validation.'
+          : 'No flight segments found by Gemini'
         debugLog.push(logEntry)
         continue
       }
