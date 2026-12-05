@@ -18,7 +18,6 @@ import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
 import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
-import Spinner from './Spinner'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
@@ -48,7 +47,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
+  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -325,6 +324,35 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       )}
 
       <div className="max-w-6xl mx-auto px-4 py-6">
+        {loading ? (
+          <div role="status" aria-busy="true">
+            <span className="sr-only">Loading activities</span>
+            <div aria-hidden="true" className="grid gap-6 lg:grid-cols-5">
+              {[
+                [{ label: 'Status Points', height: 'h-36' }, { label: 'Flights', height: 'h-24' }],
+                [{ label: 'Card Spend', height: 'h-24' }, { label: 'Miscellaneous', height: 'h-14' }],
+              ].map((column, index) => (
+                <div key={column[0].label} className={index === 0 ? 'space-y-6 lg:col-span-3' : 'space-y-6 lg:col-span-2'}>
+                  {column.map(({ label, height }) => (
+                    <div key={label} className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+                      <p className="font-semibold text-slate-800">{label}</p>
+                      <div className={`mt-3 rounded-xl bg-slate-50 motion-safe:animate-pulse ${height}`} />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : error ? (
+          <div role="alert" className="space-y-2 rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-700">
+            <h2 className="font-semibold text-slate-800">Couldn’t load activities</h2>
+            <p>{error}</p>
+            <button type="button" onClick={retryActivities}
+              className="rounded-lg border border-alaska-blue px-3 py-1.5 font-semibold text-alaska-blue hover:underline">
+              Retry
+            </button>
+          </div>
+        ) : (
         <div className="lg:grid lg:grid-cols-5 lg:gap-6 flex flex-col gap-6">
 
           {/* ── Left column (3/5) ── */}
@@ -430,22 +458,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   ) : <span />}
                 </div>
               </div>
-              {loading ? (
-                <div className="flex justify-center py-8">
-                  <Spinner />
-                </div>
-              ) : error ? (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700 space-y-1">
-                  <p className="font-medium">Couldn't load activities</p>
-                  {error.includes('index') ? (
-                    <p>Firestore needs a composite index for this query. Check the browser console — there's a link to create it automatically.</p>
-                  ) : error.includes('configured') || error.includes('projectId') ? (
-                    <p>Firebase isn't configured yet. Fill in your credentials in <code className="bg-red-100 px-1 rounded">.env.local</code> and restart the dev server.</p>
-                  ) : (
-                    <p>{error}</p>
-                  )}
-                </div>
-              ) : activities.filter(a => isFlight(a)).length === 0 ? (
+              {activities.filter(a => isFlight(a)).length === 0 ? (
                 <div className="text-center py-8 space-y-3">
                   <p className="text-sm text-slate-400">No flights yet</p>
                   <button
@@ -496,6 +509,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
           </div>
         </div>
+        )}
       </div>
 
       {/* Flight setup modal */}

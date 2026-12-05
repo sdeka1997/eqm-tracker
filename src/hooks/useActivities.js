@@ -11,6 +11,13 @@ export function useActivities(uid, year) {
   const [allActivities, setActivities] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+
+  function retryActivities() {
+    setLoading(true)
+    setError(null)
+    setLoadAttempt(attempt => attempt + 1)
+  }
 
   useEffect(() => {
     if (!uid) return
@@ -24,9 +31,18 @@ export function useActivities(uid, year) {
         setLoading(false)
       })
     }
+    let receivedActivities = false
+    const loadTimer = setTimeout(() => {
+      setLoading(false)
+      setError('The connection is taking longer than expected.')
+    }, 12000)
     const unsub = onSnapshot(
       collection(db, 'users', uid, 'activities'),
+      { includeMetadataChanges: true },
       (snap) => {
+        if (!receivedActivities && snap.metadata.fromCache && snap.empty) return
+        receivedActivities = true
+        clearTimeout(loadTimer)
         const docs = snap.docs.map((d) => ({ ...d.data(), id: d.id }))
         // Sort client-side — avoids needing a Firestore composite index
         docs.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
@@ -35,13 +51,17 @@ export function useActivities(uid, year) {
         setError(null)
       },
       (err) => {
+        clearTimeout(loadTimer)
         console.error('Firestore error:', err)
         setLoading(false)
         setError(err.message)
       },
     )
-    return unsub
-  }, [uid])
+    return () => {
+      clearTimeout(loadTimer)
+      unsub()
+    }
+  }, [uid, loadAttempt])
 
   // An entry belongs to the status year of its own date, not the year being
   // viewed — otherwise a Dec 2025 entry added from the 2026 tab counts for 2026.
@@ -184,5 +204,5 @@ export function useActivities(uid, year) {
   const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections }
+  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections }
 }
