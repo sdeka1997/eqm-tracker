@@ -37,6 +37,24 @@ function sameMerchant(bankDescription, trackerDescription) {
   return !!bankKey && bankKey === merchantKey(trackerDescription)
 }
 
+function matchesShortenedMerchant(bankDescription, trackerDescription) {
+  function normalize(description) {
+    return (description || '').toUpperCase()
+      .replace(/^(?:TST|SQ|DP|ETSY\.COM)\s*\*\s*/, '')
+      .replace(/([A-Z])['’?](?=[A-Z])/g, '$1')
+      .replace(/[^A-Z0-9]+/g, ' ')
+      .trim()
+  }
+
+  const bank = normalize(bankDescription)
+  const tracker = normalize(trackerDescription)
+  if (tracker.length >= 5 && (bank === tracker || bank.startsWith(`${tracker} `))) return true
+
+  // A descriptor such as ORCA*00… uses the asterisk to separate its brand and reference.
+  const brand = /^([A-Z0-9]{4,})\s*\*/i.exec(bankDescription)?.[1]?.toUpperCase()
+  return !!brand && brand === tracker
+}
+
 // Alaska ticket numbers start with 027 and contain 13 digits. Statement
 // descriptions can append a city directly after the number.
 export function alaskaTicketNumber(description) {
@@ -72,7 +90,9 @@ export function matchCardStatement(rows, activities) {
     }
     const candidates = pool.filter(candidate => exactDate(candidate)
       && (!ticket || !candidate.ticket)
-      && sameMerchant(row.notes, candidate.activity.notes)).map(({ activity }) => activity)
+      && (sameMerchant(row.notes, candidate.activity.notes)
+        || (candidate.activity.date === row.date && !!candidate.activity.excludedFromCardPoints === row.excludedFromCardPoints
+          && matchesShortenedMerchant(row.notes, candidate.activity.notes)))).map(({ activity }) => activity)
     return { row, candidates }
   })
   const available = matches.map(match => match.ticketMatch ? match : {
