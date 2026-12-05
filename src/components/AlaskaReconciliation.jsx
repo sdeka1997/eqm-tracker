@@ -53,7 +53,7 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
   const comparison = scopedReport ? compareAlaskaActivity(scopedReport, activities) : null
 
   const selectedRows = comparison?.rows.filter(row => row.change && selected[row.id]) || []
-  const difference = selectedRows.reduce((total, row) => total + row.points - (row.trackerPoints ?? 0), 0)
+  const difference = selectedRows.reduce((total, row) => total + row.points - (row.trackerPoints ?? row.suggestedFlight?.statusPoints ?? 0), 0)
 
   async function save(restore = false) {
     setSaving(true)
@@ -135,7 +135,9 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
                         onChange={event => setSelected(current => ({ ...current, [row.id]: event.target.checked }))} />
                       <span>
                         <span className="block font-medium">{row.date} · {row.label}</span>
-                        <span className="text-xs text-slate-600">{row.kind === 'flight'
+                        <span className="text-xs text-slate-600">{row.suggestedFlight
+                          ? `Match to ${row.suggestedFlight.flightNumber} on the same route. SP: ${(row.suggestedFlight.statusPoints ?? 0).toLocaleString()} → ${row.points.toLocaleString()}`
+                          : row.kind === 'flight'
                           ? `Flight SP: ${row.trackerPoints.toLocaleString()} → ${row.points.toLocaleString()}`
                           : `Add ${row.points.toLocaleString()} miscellaneous SP`}</span>
                       </span>
@@ -189,7 +191,7 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
                     <span className="min-w-0 break-words text-sm font-medium text-slate-800">{row.label}</span>
                     <span className={`shrink-0 text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-amber-700'}`}>{row.result}</span>
                   </div>
-                  <p className="text-xs text-slate-500">{row.date} · {row.status}</p>
+                  <p className="text-xs text-slate-500">{row.date} · {row.status}{row.trackerDate && row.trackerDate !== row.date && ` · Tracker date ${row.trackerDate}`}</p>
                   <PointComparison alaska={row.points} tracker={row.trackerPoints} />
                 </li>
               ))}
@@ -197,7 +199,7 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
           )}
           {comparison.trackerOnly.length > 0 && (
             <div>
-              <h3 className="text-sm font-semibold text-slate-800">Tracker flights without an exact match</h3>
+              <h3 className="text-sm font-semibold text-slate-800">Tracker flights without a confirmed match</h3>
               <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
                 {comparison.trackerOnly.map(flight => (
                   <li key={flight.id} className="p-3">

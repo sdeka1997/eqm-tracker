@@ -93,7 +93,7 @@ export function useActivities(uid, year) {
         }
         const fields = activity.type === 'card_spend'
           ? ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate']
-          : ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus', 'importedFrom']
+          : ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus', 'importedFrom', 'alaskaFlightKey']
         if (!saved || fields.some(field => saved[field] !== activity[field])
           || (data.statementDuplicate && saved.plannedAs)) {
           throw new Error('A transaction changed while you were reviewing. Reload the upload and review again.')
