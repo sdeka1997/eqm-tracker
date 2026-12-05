@@ -7,11 +7,18 @@
     <script>
       // Resolve appearance before the first paint.
       const systemAppearance = matchMedia('(prefers-color-scheme: dark)');
-      function applySystemAppearance() {
-        document.documentElement.dataset.theme = systemAppearance.matches ? 'dark' : 'light';
+      const appearanceRoot = document.documentElement;
+      let savedAppearance;
+      try { savedAppearance = localStorage.getItem('atmosColorMode'); } catch {}
+      appearanceRoot.dataset.appearance = savedAppearance === 'light' || savedAppearance === 'dark'
+        ? savedAppearance : 'system';
+      function applyAppearance() {
+        const mode = appearanceRoot.dataset.appearance;
+        appearanceRoot.dataset.theme = mode === 'system' ? (systemAppearance.matches ? 'dark' : 'light') : mode;
       }
-      applySystemAppearance();
-      systemAppearance.addEventListener('change', applySystemAppearance);
+      applyAppearance();
+      systemAppearance.addEventListener('change', applyAppearance);
+      new MutationObserver(applyAppearance).observe(appearanceRoot, { attributeFilter: ['data-appearance'] });
     </script>
     <title>Atmos Tracker</title>
   </head>

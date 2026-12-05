@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch, runTransaction } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
+import AppearanceToggle from './AppearanceToggle'
 import TierProgress from './TierProgress'
 import CardStatementReview from './CardStatementReview'
 import AlaskaReconciliation from './AlaskaReconciliation'
@@ -264,6 +265,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 <option key={y} value={y} className="text-slate-800 bg-white">{y}</option>
               ))}
             </select>
+            <AppearanceToggle />
             <div className="relative" ref={profileMenuRef}>
               <button
                 type="button"
