@@ -34,7 +34,12 @@ export const countsTowardStatus = (a, today = getToday()) => {
   if (isManualFlight(a)) return !!a.date && a.date > today
   return a.countsTowardStatus !== false
 }
-export const getToday = () => new Date().toISOString().slice(0, 10)
+export function getToday() {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
+}
 
 export function formatMonth(yearMonth) {
   const [y, m] = yearMonth.split('-')
@@ -189,7 +194,10 @@ export function getCardMonths(activities, year, today = getToday()) {
     let plannedBonus = 0
     for (const item of month.items) {
       const cents = Math.round((item.amount || 0) * 100)
-      if (item.type === 'card_spend' && !item.excludedFromCardPoints) posted += cents
+      if (item.type === 'card_spend' && !item.excludedFromCardPoints) {
+        if ((item.date || '') <= today) posted += cents
+        else projected += cents
+      }
       if (item.type === 'card_projection' && item.date > today) projected += cents
       if (item.type === 'anniversary_bonus') {
         if ((item.date || '') <= today) earnedBonus += item.statusPoints || 0
@@ -200,7 +208,7 @@ export function getCardMonths(activities, year, today = getToday()) {
     const projectedResult = awardCardPoints(posted + projected + projectedCarry)
     postedCarry = postedResult.remainder
     projectedCarry = projectedResult.remainder
-    const earned = earnedBonus + (month.close <= today ? postedResult.points : 0)
+    const earned = earnedBonus + postedResult.points
     const points = earnedBonus + plannedBonus + projectedResult.points
     return {
       ...month,
