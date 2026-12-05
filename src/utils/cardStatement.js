@@ -21,15 +21,20 @@ export function parseCardStatement(text) {
   })
 }
 
-function merchantWords(description = '') {
-  return description.toUpperCase().match(/[A-Z]+/g) || []
+function merchantKey(description = '') {
+  const name = (description || '').toUpperCase()
+    .replace(/^(?:TST|SQ|ETSY\.COM)\s*\*\s*/, '')
+    .replace(/['’]/g, '')
+  if (/^ALASKA\s*AIR/.test(name)) return 'ALASKA AIRLINES'
+  if (/^AMERICAN\s*AIR/.test(name)) return 'AMERICAN AIRLINES'
+  return (name.match(/[A-Z]+/g) || []).slice(0, 2).join(' ')
 }
 
-function sameMerchant(a, b) {
-  const left = merchantWords(a)
-  const right = merchantWords(b)
-  return left.length > 0 && right.length > 0
-    && left.slice(0, 2).join(' ') === right.slice(0, 2).join(' ')
+function sameMerchant(bankDescription, trackerDescription) {
+  const seller = /^ETSY\.COM\s*\*\s*([A-Z0-9]+)/i.exec(bankDescription)?.[1]
+  if (seller && seller.toUpperCase() === trackerDescription?.trim().toUpperCase()) return true
+  const bankKey = merchantKey(bankDescription)
+  return !!bankKey && bankKey === merchantKey(trackerDescription)
 }
 
 // Alaska ticket numbers start with 027 and contain 13 digits. Statement
@@ -67,13 +72,34 @@ export function matchCardStatement(rows, activities) {
     }
     const candidates = pool.filter(candidate => exactDate(candidate)
       && (!ticket || !candidate.ticket)
-      && sameMerchant(candidate.activity.notes, row.notes)).map(({ activity }) => activity)
+      && sameMerchant(row.notes, candidate.activity.notes)).map(({ activity }) => activity)
     return { row, candidates }
   })
-  return matches.map(match => match.ticketMatch ? match : {
+  const available = matches.map(match => match.ticketMatch ? match : {
     ...match,
     candidates: match.candidates.filter(activity => !matchedByTicket.has(activity.id)),
   })
+
+  // Repeated same-day charges can align by count when every pairing has the
+  // same posting date and eligibility. Keep the individual transactions intact.
+  const groups = new Map()
+  const usage = new Map()
+  for (const match of available) {
+    for (const { id } of match.candidates) usage.set(id, (usage.get(id) || 0) + 1)
+    if (match.ticketMatch || match.candidates.length < 2) continue
+    const key = JSON.stringify(match.candidates.map(({ id }) => id).sort())
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(match)
+  }
+  for (const group of groups.values()) {
+    const { candidates } = group[0]
+    if (group.length !== candidates.length || candidates.some(({ id }) => usage.get(id) !== group.length)) continue
+    if (group.every(({ row }) => candidates.every(activity => activity.date === row.date
+      && !!activity.excludedFromCardPoints === row.excludedFromCardPoints))) {
+      group.forEach(match => { match.alignedGroup = true })
+    }
+  }
+  return available
 }
 
 export function statementCorrection(row, activity) {

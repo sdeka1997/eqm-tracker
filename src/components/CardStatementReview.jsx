@@ -26,6 +26,10 @@ export default function CardStatementReview({ activities, year, backup, onApply,
   const review = []
   let aligned = 0
   for (const [index, { row, candidates }] of matches.entries()) {
+    if (matches[index].alignedGroup) {
+      aligned++
+      continue
+    }
     const activity = selected[index]
     const correction = activity && statementCorrection(row, activity)
     if (correction) changes.push({ activity, data: correction })
