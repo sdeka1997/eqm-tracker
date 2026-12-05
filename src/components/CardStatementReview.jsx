@@ -4,12 +4,13 @@ import { getCardMonths } from '../utils/calculations'
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
-export default function CardStatementReview({ activities, year, onApply, onClose }) {
+export default function CardStatementReview({ activities, year, backup, onApply, onRestore, onClose }) {
   const [rows, setRows] = useState([])
   const [choices, setChoices] = useState({})
   const [duplicates, setDuplicates] = useState({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [confirmRestoreId, setConfirmRestoreId] = useState(null)
   const matches = useMemo(() => matchCardStatement(rows, activities), [rows, activities])
   const counts = new Map()
   for (const { candidates } of matches) {
@@ -67,7 +68,19 @@ export default function CardStatementReview({ activities, year, onApply, onClose
     setSaving(true)
     setError('')
     try {
-      await onApply(changes)
+      await onApply(changes, backup?.id ?? null)
+      onClose()
+    } catch (error) {
+      setError(error.message)
+      setSaving(false)
+    }
+  }
+
+  async function restore() {
+    setSaving(true)
+    setError('')
+    try {
+      await onRestore(confirmRestoreId)
       onClose()
     } catch (error) {
       setError(error.message)
@@ -77,6 +90,22 @@ export default function CardStatementReview({ activities, year, onApply, onClose
 
   return (
     <div className="space-y-4 text-sm">
+      {backup && (
+        <section className="rounded-xl border border-slate-200 p-3 space-y-2">
+          <p>Backup available for the last cleanup · {backup.entries.length.toLocaleString()} transactions</p>
+          {confirmRestoreId === backup.id ? (
+            <div className="space-y-2">
+              <p>Restore the fields changed by the last cleanup?</p>
+              <div className="flex flex-wrap gap-3">
+                <button type="button" disabled={saving} onClick={restore} className="font-semibold text-alaska-blue hover:underline disabled:opacity-40">Confirm restore</button>
+                <button type="button" disabled={saving} onClick={() => setConfirmRestoreId(null)} className="text-slate-600 hover:underline">Cancel</button>
+              </div>
+            </div>
+          ) : (
+            <button type="button" disabled={saving} onClick={() => setConfirmRestoreId(backup.id)} className="font-semibold text-alaska-blue hover:underline">Restore last statement review</button>
+          )}
+        </section>
+      )}
       <label className="block space-y-2 text-slate-700">
         <span className="block font-medium">Bank statement CSV</span>
         <input type="file" accept=".csv,text/csv" disabled={saving} onChange={event => upload(event.target.files[0])} />
@@ -152,8 +181,8 @@ export default function CardStatementReview({ activities, year, onApply, onClose
             </ul>
           </details>
         )}
-        {changes.length > 0 && <p className="text-slate-600">Apply saves the proposed corrections to your account. Unresolved transactions stay as they are.</p>}
-        <button type="button" disabled={!changes.length || saving} onClick={apply}
+        {changes.length > 0 && <p className="text-slate-600">Apply saves the corrections and creates a backup. Each new cleanup replaces the previous backup.</p>}
+        <button type="button" disabled={!changes.length || saving || backup === undefined} onClick={apply}
           className="rounded-xl bg-alaska-blue px-4 py-2 text-white disabled:opacity-40">
           {saving ? 'Applying…' : `Apply ${changes.length} changes`}
         </button>

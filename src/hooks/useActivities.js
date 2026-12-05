@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import {
   collection, addDoc, deleteDoc, updateDoc, doc, onSnapshot,
-  serverTimestamp, runTransaction,
+  serverTimestamp, runTransaction, deleteField,
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
@@ -68,19 +68,55 @@ export function useActivities(uid, year) {
     })
   }
 
-  async function applyCardCorrections(changes) {
+  async function applyCardCorrections(changes, previousBackupId) {
+    const userRef = doc(db, 'users', uid)
+    const backupId = crypto.randomUUID()
     await runTransaction(db, async transaction => {
       const refs = changes.map(({ activity }) => doc(db, 'users', uid, 'activities', activity.id))
-      const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)))
-      for (const [index, { activity, data }] of changes.entries()) {
+      const [user, ...snapshots] = await Promise.all([userRef, ...refs].map(ref => transaction.get(ref)))
+      if ((user.data()?.cardStatementBackup?.id ?? null) !== previousBackupId) {
+        throw new Error('The saved backup changed. Review the current backup and try again.')
+      }
+      const entries = changes.map(({ activity, data }, index) => {
         const saved = snapshots[index].data()
         const fields = ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate']
         if (!saved || fields.some(field => saved[field] !== activity[field])
           || (data.statementDuplicate && saved.plannedAs)) {
           throw new Error('A transaction changed while you were reviewing. Reload the statement and review again.')
         }
-        transaction.update(refs[index], { ...data, ...yearOf(data) })
+        const after = { ...data, ...yearOf(data) }
+        const before = Object.fromEntries(Object.keys(after).filter(key => saved[key] !== undefined)
+          .map(key => [key, saved[key]]))
+        return { id: activity.id, before, after }
+      })
+      // Replace the entire backup so entries from older cleanups cannot carry over.
+      if (user.exists()) {
+        transaction.update(userRef, { cardStatementBackup: { id: backupId, savedAt: serverTimestamp(), entries } })
+      } else {
+        transaction.set(userRef, { cardStatementBackup: { id: backupId, savedAt: serverTimestamp(), entries } })
       }
+      entries.forEach(({ after }, index) => transaction.update(refs[index], after))
+    })
+  }
+
+  async function restoreCardCorrections(backupId) {
+    const userRef = doc(db, 'users', uid)
+    await runTransaction(db, async transaction => {
+      const backup = (await transaction.get(userRef)).data()?.cardStatementBackup
+      if (backup?.id !== backupId) throw new Error('The saved backup changed. Review the current backup and try again.')
+
+      const refs = backup.entries.map(({ id }) => doc(db, 'users', uid, 'activities', id))
+      const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)))
+      backup.entries.forEach(({ before, after }, index) => {
+        const saved = snapshots[index].data()
+        if (saved?.type !== 'card_spend' || Object.keys(after).some(key => saved[key] !== after[key])) {
+          throw new Error('A backed-up transaction was edited or deleted. Restore stopped to protect your newer changes.')
+        }
+        const original = Object.fromEntries(Object.keys(after).map(key =>
+          [key, Object.hasOwn(before, key) ? before[key] : deleteField()]))
+        transaction.update(refs[index], original)
+      })
+      transaction.update(userRef, { cardStatementBackup: deleteField() })
     })
   }
 
@@ -113,5 +149,5 @@ export function useActivities(uid, year) {
   const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCardCorrections }
+  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCardCorrections, restoreCardCorrections }
 }

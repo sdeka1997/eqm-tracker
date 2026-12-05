@@ -47,7 +47,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCardCorrections } = useActivities(user.uid, year)
+  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCardCorrections, restoreCardCorrections } = useActivities(user.uid, year)
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -108,11 +108,13 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     if (demo) return
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
+      setStatementBackup(snap.data()?.cardStatementBackup ?? null)
     })
   }, [user.uid])
 
   // Watch Plaid connection state
   const [plaidConnected, setPlaidConnected] = useState(false)
+  const [statementBackup, setStatementBackup] = useState(undefined)
 
   // Card spend across all years: imported Plaid IDs for deduplication, and the
   // newest posted date as the sync cutoff. The cutoff must span years, or a
@@ -511,7 +513,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 <AlaskaReconciliation activities={allActivities} year={year} />
               )}
               {modal === 'card-review' && (
-                <CardStatementReview activities={allActivities} year={year} onApply={applyCardCorrections} onClose={() => setModal(null)} />
+                <CardStatementReview activities={allActivities} year={year} backup={statementBackup} onApply={applyCardCorrections} onRestore={restoreCardCorrections} onClose={() => setModal(null)} />
               )}
               {modal === 'flight' && (
                 <FlightForm
