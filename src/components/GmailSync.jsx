@@ -15,34 +15,6 @@ function timeAgo(isoString) {
   return `${Math.floor(hrs / 24)}d ago`
 }
 
-// Click-to-edit date. Each complete date commits as it's entered (onChange), so
-// nothing depends on what the input reports at blur. Always open on a full date:
-// Safari draws an empty date input as a greyed-out placeholder, and editing one
-// segment of that leaves the others blank, so the value comes back ''.
-function DateField({ value, min, max, onChange, title }) {
-  const [editing, setEditing] = useState(false)
-  if (editing) {
-    return (
-      <input
-        type="date"
-        defaultValue={value}
-        min={min}
-        max={max}
-        onChange={e => { if (e.target.value) onChange(e.target.value) }}
-        onBlur={() => setEditing(false)}
-        onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') e.target.blur() }}
-        className="border-b border-alaska-blue bg-transparent outline-none text-xs text-slate-600 w-30"
-        autoFocus
-      />
-    )
-  }
-  return (
-    <span onClick={() => setEditing(true)} className="underline decoration-dashed cursor-pointer hover:text-alaska-blue" title={title}>
-      {value}
-    </span>
-  )
-}
-
 export default function GmailSync({ uid, accessToken, earningMethod, onAddPending, onFlagCancellation, existingSegmentsByPNR, onCancel, onRefreshToken, userName, lastPoll, onPollComplete }) {
   const [state, setState] = useState('idle')
   const [errorMsg, setErrorMsg] = useState('')
@@ -76,6 +48,9 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
+  const rangeError = sinceDate > today || (untilDate && (untilDate < sinceDate || untilDate > today))
+    ? 'Choose a start date on or before the end of the scan.'
+    : ''
   const [testResult, setTestResult] = useState('')
 
   async function saveGeminiKey() {
@@ -110,6 +85,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
   }
 
   async function runSync(token) {
+    if (rangeError) return
     setState('loading')
     setErrorMsg('')
     setTokenExpired(false)
@@ -137,11 +113,9 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
         }
       }
 
-      // Advancing lastPoll past emails Gemini never managed to read would skip them
-      // forever on the next sync, so only move the marker on a clean run. A sync with
-      // an end date is a backfill of a past window; moving the marker to now would
-      // skip everything between that end date and today.
-      if (failedBatches.length === 0 && !(untilDate && untilDate < today)) {
+      // Custom scans can skip unread dates, so only a clean automatic scan
+      // advances the cursor used by recurring Gmail syncs.
+      if (failedBatches.length === 0 && !sinceOverride && !untilDate) {
         await onPollComplete(new Date().toISOString())
       }
       setSummary({ added, cancelled, failedBatches })
@@ -162,16 +136,16 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
     const newToken = await onRefreshToken?.()
     if (newToken) {
       setCurrentToken(newToken)
-      runSync(newToken)
+      if (tokenExpired) runSync(newToken)
     }
   }
 
-  if (!accessToken) {
+  if (!currentToken) {
     return (
       <div className="space-y-4">
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
           <p className="text-sm font-medium text-amber-800">Gmail access required</p>
-          <p className="text-xs text-amber-700 mt-1">Click below to reconnect and retry.</p>
+          <p className="text-xs text-amber-700 mt-1">Connect Gmail to choose a scan range.</p>
         </div>
         <div className="flex gap-2">
           <button onClick={onCancel} className="flex-1 border border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-medium hover:bg-slate-50">Cancel</button>
@@ -218,28 +192,37 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
           <>
             <div className="bg-slate-50 rounded-xl p-4 text-sm text-slate-600 space-y-1.5">
               <p className="font-semibold text-slate-800">What this does</p>
-              <p>Searches Gmail for new flight emails since your last poll, extracts flight details using Gemini AI, and adds them to your review queue.</p>
+              <p>Searches Gmail for flight emails in the selected range and adds flight details to your review queue.</p>
               <p className="text-xs text-slate-400">
-                {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching from{' '}
-                <DateField
-                  value={sinceDate}
-                  max={untilDate || today}
-                  onChange={setSinceOverride}
-                  title="Click to change start date"
-                />
-                {/* End date is a debugging tool for backfilling a past window — localhost only, like the debug log. */}
-                {isDev && <>
-                  {' '}to{' '}
-                  <DateField
-                    value={untilDate ?? today}
-                    min={sinceDate}
-                    max={today}
-                    onChange={setUntilDate}
-                    title="Click to change end date"
-                  />
-                </>}
+                {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching from {sinceDate}
+                {untilDate && ` through ${untilDate}`}
               </p>
             </div>
+            <fieldset className="space-y-2 rounded-xl border border-slate-200 px-3 pb-3 text-sm text-slate-700">
+              <legend className="px-1 text-xs font-semibold">Developer tools</legend>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="space-y-1">
+                  <span className="block text-xs font-medium">Sync start date</span>
+                  <input type="date" value={sinceDate} max={untilDate || today}
+                    onChange={event => setSinceOverride(event.target.value || null)}
+                    className="w-full rounded-lg border border-slate-200 px-2 py-1.5" />
+                </label>
+                {isDev && (
+                  <label className="space-y-1">
+                    <span className="block text-xs font-medium">Sync end date</span>
+                    <input type="date" value={untilDate ?? today} min={sinceDate} max={today}
+                      onChange={event => setUntilDate(event.target.value || null)}
+                      className="w-full rounded-lg border border-slate-200 px-2 py-1.5" />
+                  </label>
+                )}
+                {(sinceOverride || untilDate) && (
+                  <button type="button" onClick={() => { setSinceOverride(null); setUntilDate(null) }}
+                    className="pb-2 text-xs font-medium text-alaska-blue hover:underline">Reset range</button>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">A custom range applies to this scan only. Your regular sync date stays the same.</p>
+              {rangeError && <p role="alert" className="text-xs text-red-700">{rangeError}</p>}
+            </fieldset>
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Gemini key saved</span>
               <div className="flex gap-3">
@@ -254,7 +237,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
               <button onClick={onCancel} className="flex-1 border border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-medium hover:bg-slate-50">
                 Cancel
               </button>
-              <button onClick={() => runSync(currentToken)} className="flex-1 bg-alaska-teal hover:bg-teal-700 text-white py-2.5 rounded-xl text-sm font-semibold transition-colors">
+              <button onClick={() => runSync(currentToken)} disabled={!!rangeError} className="flex-1 bg-alaska-teal hover:bg-teal-700 text-white py-2.5 rounded-xl text-sm font-semibold transition-colors disabled:opacity-40">
                 Sync from Gmail
               </button>
             </div>
