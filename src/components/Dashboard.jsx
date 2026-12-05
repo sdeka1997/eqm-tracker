@@ -19,10 +19,10 @@ import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
 import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
 import Spinner from './Spinner'
-import { gmailReplacement } from '../utils/gmailReview'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
+import { gmailReplacement } from '../utils/gmailReview'
 
 const EARNING_METHOD_KEY = 'atmos_earning_method'
 
