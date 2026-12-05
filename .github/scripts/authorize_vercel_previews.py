@@ -69,7 +69,7 @@ def discover():
     token = os.environ["GH_TOKEN"]
     hosts = set()
     # Scan open PRs on each run so a superseded queued run doesn't lose a hostname.
-    for pull in github_pages("pulls?state=open&base=main", token):
+    for pull in github_pages("pulls?state=open", token):
         if (pull["head"].get("repo") or {}).get("full_name") != REPO:
             continue
         for comment in github_pages(f"issues/{pull['number']}/comments?sort=created", token):
