@@ -49,7 +49,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
         && Math.abs(Date.parse(activity.date) - Date.parse(row.date)) <= 7 * 86400000)
       return { ...item, nearby }
     })
-  const additions = bankOnly.filter(({ index, nearby }) => selectedAdditions[index] && !nearby.length)
+  const noNearby = bankOnly.filter(({ nearby }) => nearby.length === 0)
+  const withNearby = bankOnly.filter(({ nearby }) => nearby.length > 0)
+  const additions = noNearby.filter(({ index }) => selectedAdditions[index])
     .map(({ row }) => ({
       data: { ...row, type: 'card_spend', postedDate: row.date, source: 'bank_statement' },
     }))
@@ -190,21 +192,36 @@ export default function CardStatementReview({ activities, year, backup, onApply,
             </div>
           </details>
         ))}
-        {bankOnly.length > 0 && (
-          <details className="rounded-xl border border-slate-200 px-3 py-2">
-            <summary className="cursor-pointer font-medium">Missing bank transactions ({bankOnly.length})</summary>
+        {noNearby.length > 0 && (
+          <details open className="rounded-xl border border-slate-200 px-3 py-2">
+            <summary className="cursor-pointer font-medium">No nearby tracker match ({noNearby.length})</summary>
             <p className="mt-2 text-slate-600">Select the charges or refunds you confirmed are missing.</p>
             <ul className="mt-2 max-h-80 divide-y divide-slate-100 overflow-y-auto">
-              {bankOnly.map(({ index, row, nearby }) => (
+              {noNearby.map(({ index, row }) => (
                 <li key={index} className="py-2">
                   <label className="flex items-start gap-2">
-                    <input type="checkbox" className="mt-1" disabled={saving || nearby.length > 0}
-                      checked={!nearby.length && !!selectedAdditions[index]}
+                    <input type="checkbox" className="mt-1" disabled={saving}
+                      checked={!!selectedAdditions[index]}
                       onChange={event => setSelectedAdditions(current => ({ ...current, [index]: event.target.checked }))}
                     />
                     <span>{row.date} · {row.notes} · {money.format(row.amount)}</span>
                   </label>
-                  {nearby.length > 0 && <p className="ml-5 text-amber-800">Same amount in tracker nearby · {nearby.map(activity => `${activity.date} ${activity.notes || 'Card spend'}`).join(' / ')}</p>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {withNearby.length > 0 && (
+          <details className="rounded-xl border border-slate-200 px-3 py-2">
+            <summary className="cursor-pointer font-medium">Possible existing tracker entries ({withNearby.length})</summary>
+            <p className="mt-2 text-slate-600">The tracker has the same amount within seven days. These entries are left alone because adding them could duplicate a charge.</p>
+            <ul className="mt-2 max-h-80 divide-y divide-slate-100 overflow-y-auto">
+              {withNearby.map(({ index, row, nearby }) => (
+                <li key={index} className="py-2">
+                  <p>{row.date} · {row.notes} · {money.format(row.amount)}</p>
+                  <ul className="mt-1 space-y-0.5 text-slate-600">
+                    {nearby.map(activity => <li key={activity.id}>Tracker · {activity.date} · {activity.notes || 'Card spend'}</li>)}
+                  </ul>
                 </li>
               ))}
             </ul>
