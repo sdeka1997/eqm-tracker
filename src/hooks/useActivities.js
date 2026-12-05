@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import {
   collection, addDoc, deleteDoc, updateDoc, doc, onSnapshot,
-  serverTimestamp,
+  serverTimestamp, runTransaction,
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
@@ -59,6 +59,31 @@ export function useActivities(uid, year) {
     })
   }
 
+  async function importPlaidActivity(data) {
+    const ref = doc(db, 'users', uid, 'activities', `plaid_${encodeURIComponent(data.plaidTxId)}`)
+    return runTransaction(db, async transaction => {
+      if ((await transaction.get(ref)).exists()) return false
+      transaction.set(ref, { ...data, ...yearOf(data), createdAt: serverTimestamp() })
+      return true
+    })
+  }
+
+  async function applyCardCorrections(changes) {
+    await runTransaction(db, async transaction => {
+      const refs = changes.map(({ activity }) => doc(db, 'users', uid, 'activities', activity.id))
+      const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)))
+      for (const [index, { activity, data }] of changes.entries()) {
+        const saved = snapshots[index].data()
+        const fields = ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate']
+        if (!saved || fields.some(field => saved[field] !== activity[field])
+          || (data.statementDuplicate && saved.plannedAs)) {
+          throw new Error('A transaction changed while you were reviewing. Reload the statement and review again.')
+        }
+        transaction.update(refs[index], { ...data, ...yearOf(data) })
+      }
+    })
+  }
+
   async function removeActivity(id) {
     if (isDemoUid(uid)) return demoDb.remove('activities', id)
     await deleteDoc(doc(db, 'users', uid, 'activities', id))
@@ -88,5 +113,5 @@ export function useActivities(uid, year) {
   const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity }
+  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCardCorrections }
 }

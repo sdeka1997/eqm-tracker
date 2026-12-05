@@ -103,7 +103,7 @@ export default function AlaskaReconciliation({ activities, year }) {
                         <ul className="mt-1 divide-y divide-slate-100">
                           {row.cardMonth.items.map(charge => (
                             <li key={charge.id} className="flex justify-between gap-3 py-1.5">
-                              <span className="min-w-0 break-words">{charge.date} · {charge.notes || 'Card transaction'}</span>
+                              <span className="min-w-0 break-words">{charge.date} · {charge.notes || 'Card transaction'}{charge.excludedFromCardPoints && ' · Excluded from SP'}</span>
                               <span className="shrink-0 tabular-nums">{currency.format(charge.amount || 0)}</span>
                             </li>
                           ))}

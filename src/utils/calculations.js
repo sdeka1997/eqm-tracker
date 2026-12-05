@@ -189,7 +189,7 @@ export function getCardMonths(activities, year, today = getToday()) {
     let plannedBonus = 0
     for (const item of month.items) {
       const cents = Math.round((item.amount || 0) * 100)
-      if (item.type === 'card_spend') posted += cents
+      if (item.type === 'card_spend' && !item.excludedFromCardPoints) posted += cents
       if (item.type === 'card_projection' && item.date > today) projected += cents
       if (item.type === 'anniversary_bonus') {
         if ((item.date || '') <= today) earnedBonus += item.statusPoints || 0
