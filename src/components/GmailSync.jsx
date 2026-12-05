@@ -214,14 +214,12 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
                     onChange={event => setSinceOverride(event.target.value || null)}
                     className="w-full rounded-lg border border-slate-200 px-2 py-1.5" />
                 </label>
-                {isDev && (
-                  <label className="space-y-1">
-                    <span className="block text-xs font-medium">Sync end date</span>
-                    <input type="date" value={untilDate ?? today} min={sinceDate} max={today}
-                      onChange={event => setUntilDate(event.target.value || null)}
-                      className="w-full rounded-lg border border-slate-200 px-2 py-1.5" />
-                  </label>
-                )}
+                <label className="space-y-1">
+                  <span className="block text-xs font-medium">Sync end date</span>
+                  <input type="date" value={untilDate ?? today} min={sinceDate} max={today}
+                    onChange={event => setUntilDate(event.target.value || null)}
+                    className="w-full rounded-lg border border-slate-200 px-2 py-1.5" />
+                </label>
                 {(sinceOverride || untilDate) && (
                   <button type="button" onClick={() => { setSinceOverride(null); setUntilDate(null) }}
                     className="pb-2 text-xs font-medium text-alaska-blue hover:underline">Reset range</button>
