@@ -167,7 +167,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
         // Manual flights are projections, not bookings: leave them out so a
         // booking email with the same code still comes through for review and
         // gets flagged as a match, instead of being skipped as already confirmed.
-        if (isManualFlight(data)) return
+        if (isManualFlight(data) || data.manuallyFlown) return
         const act = { ...data, id: d.id }
         const codes = new Set([
           data.confirmationNumber,
@@ -217,9 +217,19 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   async function handleConfirmPending({ replaceManualId, ...confirmed }) {
     // The review card's "Replace your manual flight" box was ticked: match them,
     // the same as picking this flight from the manual flight's edit screen.
-    const manual = replaceManualId && activities.find(a => a.id === replaceManualId)
-    await addActivity({ ...confirmed, year: confirmed.year || year, ...(manual ? { plannedAs: projectionSnapshot(manual) } : {}) })
-    if (manual) await removeActivity(manual.id)
+    const manual = replaceManualId && allActivities.find(a => a.id === replaceManualId)
+    if (replaceManualId && !manual) throw new Error('The flight changed. Open the review card again.')
+    const data = { ...projectionSnapshot(confirmed), year: confirmed.year || year }
+    if (manual) {
+      await updateActivity(manual.id, {
+        ...data,
+        ...(manual.alaskaFlightKey ? { statusPoints: manual.statusPoints } : {}),
+        plannedAs: projectionSnapshot(manual),
+        manuallyFlown: false,
+      })
+    } else {
+      await addActivity(data)
+    }
     await dismissPending(confirmed.id)
     setLastConfirmed(confirmed)
     bumpTourEvent('confirmed')
@@ -377,7 +387,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               <div className="lg:hidden" ref={reviewQueueRef} data-tour="queue">
                 <ReviewQueue
                   pending={pending}
-                  activities={activities}
+                  activities={allActivities}
                   earningMethod={earningMethod}
                   onConfirm={handleConfirmPending}
                   onSkip={dismissPending}
@@ -467,7 +477,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               <div className="hidden lg:block" data-tour="queue">
                 <ReviewQueue
                   pending={pending}
-                  activities={activities}
+                  activities={allActivities}
                   earningMethod={earningMethod}
                   onConfirm={handleConfirmPending}
                   onSkip={dismissPending}
@@ -514,8 +524,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             </div>
             <div className="p-5">
               {modal === 'reconciliation' && (
-                <AlaskaReconciliation activities={allActivities} year={year} backup={alaskaBackup}
-                  onApply={demo ? undefined : (changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
+                <AlaskaReconciliation activities={allActivities} year={year} demo={demo} backup={demo ? null : alaskaBackup}
+                  onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                   onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')} />
               )}
               {modal === 'card-review' && (

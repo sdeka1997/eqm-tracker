@@ -2,11 +2,8 @@ const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct'
 
 export const isFlight = (a) => a.type === 'flight'
 export const isCardItem = (a) => a.type === 'card_spend' || a.type === 'anniversary_bonus' || a.type === 'card_projection'
-// A flight added by hand is a projection: not booked as far as the app knows.
-// Every real flight arrives through sync (Gmail, Flighty), which sets
-// importedFrom. Manual flights are placeholders for planning: each one is
-// either matched to the synced flight it became or deleted.
-export const isManualFlight = (a) => isFlight(a) && !a.importedFrom
+// A hand-entered flight stays a projection until it is matched or marked flown.
+export const isManualFlight = (a) => isFlight(a) && !a.importedFrom && !a.manuallyFlown
 
 const MATCH_DAYS = 3
 
@@ -15,6 +12,11 @@ const MATCH_DAYS = 3
 // "Replace your manual flight" box on the review card.
 export function findBookedMatch(manual, candidates) {
   const days = (a, b) => Math.abs(new Date(a + 'T00:00:00Z') - new Date(b + 'T00:00:00Z')) / 86400000
+  if (manual.manuallyFlown) {
+    return candidates.find(f => f.id !== manual.id && isFlight(f) && f.importedFrom
+      && f.date === manual.date && f.origin === manual.origin && f.destination === manual.destination
+      && (!manual.flightNumber || !f.flightNumber || manual.flightNumber.replace(/\s/g, '').toUpperCase() === f.flightNumber.replace(/\s/g, '').toUpperCase())) || null
+  }
   return candidates.find(f =>
     f.id !== manual.id && isFlight(f) && !isManualFlight(f) && (
       (f.origin === manual.origin && f.destination === manual.destination && days(f.date, manual.date) <= MATCH_DAYS) ||
