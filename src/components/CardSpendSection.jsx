@@ -115,7 +115,7 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
   )
 }
 
-export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected, onReview }) {
+export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
@@ -150,7 +150,6 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="font-semibold text-slate-800">Card Spend</h2>
-              {onReview && <button onClick={onReview} className="text-xs text-alaska-blue hover:underline font-medium">Review statement</button>}
               <button onClick={onAddManual} className="text-xs text-alaska-blue hover:underline font-medium">+ Add</button>
             </div>
             {onSync && (hasCardItems || cardConnected) && (

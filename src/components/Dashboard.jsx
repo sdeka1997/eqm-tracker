@@ -1,4 +1,3 @@
-import ThemeSelect from './ThemeSelect'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
@@ -248,7 +247,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <ThemeSelect />
             <select
               value={year}
               onChange={e => setYear(parseInt(e.target.value))}
@@ -259,28 +257,32 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               ))}
             </select>
             <div className="relative" ref={profileMenuRef}>
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName}
-                  className="w-8 h-8 rounded-full border-2 border-white/30 cursor-pointer"
-                  onClick={() => setShowProfileMenu(s => !s)}
-                  onError={e => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex' }}
-                />
-              ) : null}
-              <div
-                className="w-8 h-8 rounded-full border-2 border-white/30 cursor-pointer bg-white/20 items-center justify-center text-sm font-bold text-white"
-                style={{ display: user.photoURL ? 'none' : 'flex' }}
-                onClick={() => setShowProfileMenu(s => !s)}
+              <button
+                type="button"
+                aria-label="Profile"
+                aria-expanded={showProfileMenu}
+                className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border-2 border-white/30 bg-white/20 text-sm font-bold"
+                onClick={() => setShowProfileMenu(open => !open)}
               >
-                {user.displayName?.[0]?.toUpperCase() || '?'}
-              </div>
+                <span aria-hidden="true">{user.displayName?.[0]?.toUpperCase() || '?'}</span>
+                {user.photoURL && (
+                  <img src={user.photoURL} alt="" className="absolute inset-0 h-full w-full object-cover"
+                    onError={event => { event.currentTarget.hidden = true }} />
+                )}
+              </button>
               {showProfileMenu && (
                 <div className="absolute right-0 top-10 bg-white rounded-xl shadow-lg border border-slate-100 py-1 w-44 z-50">
                   <div className="px-3 py-2 border-b border-slate-100">
                     <div className="text-xs font-medium text-slate-700 truncate">{user.displayName}</div>
                     <div className="text-xs text-slate-400 truncate">{user.email}</div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => { setShowProfileMenu(false); setModal('reconcile') }}
+                    className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
+                  >
+                    Reconcile activity
+                  </button>
                   <button
                     onClick={() => { setShowProfileMenu(false); onSignOut() }}
                     className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
@@ -382,9 +384,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 </div>
               </div>
               <TierProgress earnedPoints={earnedPoints} plannedPoints={plannedPoints} />
-              <button type="button" onClick={() => setModal('reconciliation')} className="text-xs font-medium text-alaska-blue hover:underline">
-                Reconcile with Alaska
-              </button>
               {(() => {
                 const rows = [
                   { label: 'Flights', ...statusBreakdown.flights },
@@ -501,7 +500,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Card spend */}
             <div data-tour="card">
-            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} onReview={!demo ? () => setModal('card-review') : undefined} />
+            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
@@ -531,12 +530,35 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'plaid'      && '💳 Sync Atmos Card'}
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
+                {modal === 'reconcile' && 'Reconcile activity'}
                 {modal === 'reconciliation' && 'Reconcile with Alaska'}
                 {modal === 'card-review' && 'Review bank statement'}
               </h2>
               <button onClick={() => setModal(null)} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
             </div>
             <div className="p-5">
+              {modal === 'reconcile' && (
+                <div className="space-y-3">
+                  <button type="button" onClick={() => setModal('reconciliation')}
+                    className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
+                    <span className="block font-medium text-slate-800">Alaska Points Activity</span>
+                    <span className="block text-sm text-slate-600">Compare credited status points using your Alaska CSV.</span>
+                  </button>
+                  {!demo && (
+                    <button type="button" onClick={() => setModal('card-review')}
+                      className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
+                      <span className="block font-medium text-slate-800">Bank of America statements</span>
+                      <span className="block text-sm text-slate-600">Match posted card transactions using your statements.</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {['reconciliation', 'card-review'].includes(modal) && (
+                <button type="button" onClick={() => setModal('reconcile')}
+                  className="mb-4 text-sm font-medium text-alaska-blue hover:underline">
+                  Back to reconciliation
+                </button>
+              )}
               {modal === 'reconciliation' && (
                 <AlaskaReconciliation activities={allActivities} year={year} demo={demo} backup={demo ? null : alaskaBackup}
                   onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
