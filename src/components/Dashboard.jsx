@@ -387,7 +387,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               <div className="lg:hidden" ref={reviewQueueRef} data-tour="queue">
                 <ReviewQueue
                   pending={pending}
-                  activities={activities}
+                  activities={allActivities}
                   earningMethod={earningMethod}
                   onConfirm={handleConfirmPending}
                   onSkip={dismissPending}
@@ -477,7 +477,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               <div className="hidden lg:block" data-tour="queue">
                 <ReviewQueue
                   pending={pending}
-                  activities={activities}
+                  activities={allActivities}
                   earningMethod={earningMethod}
                   onConfirm={handleConfirmPending}
                   onSkip={dismissPending}

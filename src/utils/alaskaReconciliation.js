@@ -95,7 +95,7 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
 
   const availableFlights = activities.filter(a => isFlight(a) && !isManualFlight(a) &&
     countsTowardStatus(a, today) && a.date && a.date <= today && years.has(Number(a.date.slice(0, 4))))
-  const flights = availableFlights.filter(a => a.date >= report.start && a.date <= report.end || (a.alaskaFlightKey && report.rows.some(row => row.key === a.alaskaFlightKey)))
+  const flights = availableFlights.filter(a => a.date >= report.start && a.date <= report.end)
   const bonuses = activities.filter(activity => activity.type === 'anniversary_bonus' && activity.date <= today)
   const misc = activities.filter(activity => activity.type === 'misc')
   const miscCounts = new Map()
@@ -173,7 +173,10 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     const positiveCredit = row.date <= today && row.status.toLowerCase() === 'credited' && row.points > 0
     const canChooseFlight = positiveCredit && !!row.key && !flight && !duplicate
     if (positiveCredit) {
-      if (flight && trackerPoints !== row.points) change = { activity: flight, data: { statusPoints: row.points } }
+      if (flight && trackerPoints !== row.points) change = {
+        activity: flight,
+        data: { statusPoints: row.points, ...(flight.manuallyFlown ? { alaskaFlightKey: row.key } : {}) },
+      }
       if (suggestedFlight) change = { activity: suggestedFlight, data: { statusPoints: row.points, alaskaFlightKey: row.key } }
       if (key && !existingMisc && !possibleMisc && miscCounts.get(key) === 1 && /^POINTS\.COM\s/i.test(row.label)) {
         change = { data: { type: 'misc', date: row.date, description: row.label, statusPoints: row.points, alaskaActivityKey: key } }
