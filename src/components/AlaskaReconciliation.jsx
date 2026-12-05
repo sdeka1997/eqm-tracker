@@ -45,7 +45,7 @@ function OtherFlightPicker({ row, flights, value, disabled, onChange }) {
   )
 }
 
-export default function AlaskaReconciliation({ activities, year, backup, onApply, onRestore }) {
+export default function AlaskaReconciliation({ activities, year, demo, backup, onApply, onRestore }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
@@ -106,7 +106,7 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
       setSelected({})
       setManualChoices({})
       setRestoreId(null)
-      setNotice(restore ? 'Last Alaska CSV changes restored.' : 'Selected changes saved with a backup.')
+      setNotice(restore ? 'Last Alaska CSV changes restored.' : demo ? 'Selected changes applied to the demo.' : 'Selected changes saved with a backup.')
     } catch (error) {
       setError(error.message)
     } finally {
@@ -168,7 +168,8 @@ export default function AlaskaReconciliation({ activities, year, backup, onApply
           {onApply && actionRows.length > 0 && (
             <section className="rounded-xl border border-slate-200 p-3 text-sm">
               <h3 className="font-semibold text-slate-800">Apply Alaska credits</h3>
-              <p className="mt-1 text-slate-600">Select the flight corrections and missing partner credits you recognize. Each update saves a backup and replaces the previous Alaska CSV backup.</p>
+              <p className="mt-1 text-slate-600">Select the flight corrections and missing partner credits you recognize.{' '}
+                {demo ? 'Demo changes reset when you reload. The tracker flights shown here are sample data.' : 'Each update saves a backup and replaces the previous Alaska CSV backup.'}</p>
               <ul className="mt-2 divide-y divide-slate-100">
                 {actionRows.map(row => (
                   <li key={row.id} className="py-2">

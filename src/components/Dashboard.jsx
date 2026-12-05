@@ -524,8 +524,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             </div>
             <div className="p-5">
               {modal === 'reconciliation' && (
-                <AlaskaReconciliation activities={allActivities} year={year} backup={alaskaBackup}
-                  onApply={demo ? undefined : (changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
+                <AlaskaReconciliation activities={allActivities} year={year} demo={demo} backup={demo ? null : alaskaBackup}
+                  onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                   onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')} />
               )}
               {modal === 'card-review' && (

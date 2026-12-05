@@ -74,6 +74,13 @@ export function useActivities(uid, year) {
     if (new Set(updatedIds).size !== updatedIds.length || new Set(creditKeys).size !== creditKeys.length) {
       throw new Error('Each flight and Alaska credit can be selected once.')
     }
+    if (isDemoUid(uid)) {
+      for (const { activity, data } of changes) {
+        if (activity) await updateActivity(activity.id, data)
+        else await addActivity(data)
+      }
+      return
+    }
     const userRef = doc(db, 'users', uid)
     const backupId = crypto.randomUUID()
     const activityCollection = collection(db, 'users', uid, 'activities')
