@@ -1,10 +1,11 @@
 import StatementMatchSearch from './StatementMatchSearch'
 import ReconciliationUpload from './ReconciliationUpload'
 import { useMemo, useState } from 'react'
-import { alaskaTicketNumber, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, sameStatementAmount, statementCorrection } from '../utils/cardStatement'
+import { alaskaTicketNumber, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, sameStatementAmount, statementCorrection, statementRowIdentity } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
 import { isStatementBillPayment, readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
 
+const maxReviewWrites = 400
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
 function describeActivity(activity) {
@@ -30,37 +31,44 @@ export default function CardStatementReview({ activities, year, backup, onApply,
       && (!statements.length || !activity.cardLast4 || activity.cardLast4 === statements[0].accountLast4)
       && (!accountKey || !activity.statementAccountKey || accountKey === activity.statementAccountKey))
     const statementRows = identifyStatementRows(rows.filter(row => !isStatementBillPayment(row)), accountKey)
-    const savedByKey = new Map()
+    const linksByFingerprint = new Map()
     for (const activity of ledger) {
-      if (!activity.statementMatchKey) continue
-      const entries = savedByKey.get(activity.statementMatchKey) || []
-      entries.push(activity)
-      savedByKey.set(activity.statementMatchKey, entries)
+      const identity = statementRowIdentity(activity.statementMatchKey)
+      if (!identity) continue
+      const entries = linksByFingerprint.get(identity.fingerprint) || []
+      entries.push({ activity, account: identity.account })
+      linksByFingerprint.set(identity.fingerprint, entries)
     }
+    const linksByRow = new Map()
     const savedIds = new Set()
     const pending = statementRows.filter(row => {
-      const entries = savedByKey.get(row.statementMatchKey) || []
+      const { account, fingerprint } = statementRowIdentity(row.statementMatchKey)
+      const entries = (linksByFingerprint.get(fingerprint) || [])
+        .filter(link => !account || !link.account || account === link.account)
+        .map(({ activity }) => activity)
+      linksByRow.set(row.statementMatchKey, entries)
       const activity = entries.length === 1 && entries[0]
       if (!activity || !sameStatementAmount(row, activity) || statementCorrection(row, activity)) return true
       savedIds.add(activity.id)
       return false
     })
-    const pendingKeys = new Set(pending.map(row => row.statementMatchKey))
+    const pendingLinkIds = new Set(pending.flatMap(row => linksByRow.get(row.statementMatchKey).map(({ id }) => id)))
     const available = ledger.filter(({ id, statementMatchKey }) => !savedIds.has(id)
-      && (!statementMatchKey || pendingKeys.has(statementMatchKey)))
+      && (!statementMatchKey || pendingLinkIds.has(id)))
     const items = matchCardStatement(pending, available).map(({ row, candidates, ticketMatch }) => ({
       row,
       strong: candidates,
       ticketMatch,
-      candidates: ticketMatch ? candidates : [...candidates, ...available.filter(activity => {
+      candidates: [...new Set([...candidates, ...linksByRow.get(row.statementMatchKey), ...available.filter(activity => {
+        if (ticketMatch) return false
         const statementTicket = alaskaTicketNumber(row.notes)
         const trackerTicket = activity.airlineTicketNumber || alaskaTicketNumber(activity.notes)
         return !candidates.includes(activity) && (activity.statementMatchKey === row.statementMatchKey
           || ((!statementTicket || !trackerTicket || statementTicket === trackerTicket)
             && nearbyStatementEntry(row, activity)))
-      })],
+      })])],
     }))
-    return { available, ledger, statementRows, items, aligned: statementRows.length - pending.length }
+    return { available, ledger, linksByRow, statementRows, items, aligned: statementRows.length - pending.length }
   }, [rows, activities, accountKey, statements])
 
   const reserved = new Set(Object.values(choices).filter(Boolean))
@@ -75,7 +83,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     const key = row.statementMatchKey
     const blocked = rejected[key] || []
     const available = review.available.filter(activity => sameStatementAmount(row, activity)
-      && (!activity.statementMatchKey || activity.statementMatchKey === key)
+      && (!activity.statementMatchKey || review.linksByRow.get(key).includes(activity))
       && (!reserved.has(activity.id) || activity.id === choices[key]))
     const suggested = available.filter(activity => !blocked.includes(activity.id)
       && (candidates.includes(activity) || activity.id === deferred[key]))
@@ -83,7 +91,10 @@ export default function CardStatementReview({ activities, year, backup, onApply,
         || Math.abs(Date.parse(a.postedDate || a.date) - Date.parse(row.date))
           - Math.abs(Date.parse(b.postedDate || b.date) - Date.parse(row.date)))
     const candidate = strong.length === 1 && strong[0]
-    const automatic = candidate && suggested.includes(candidate) && candidateCount.get(candidate.id) === 1
+    const verifiedCard = candidate && (accountKey
+      ? candidate.statementAccountKey === accountKey || candidate.cardLast4 === statements[0].accountLast4
+      : false)
+    const automatic = verifiedCard && suggested.includes(candidate) && candidateCount.get(candidate.id) === 1
       && (ticketMatch || suggested.length === 1)
     const activity = choices[key] === undefined
       ? (automatic ? candidate : undefined)
@@ -107,18 +118,18 @@ export default function CardStatementReview({ activities, year, backup, onApply,
         : date >= dates[0] && date <= dates.at(-1))
   })
   const accountFields = accountKey ? { statementAccountKey: accountKey } : {}
-  const stagedKeys = new Set(ready.map(({ key }) => key))
+  const replacedIds = new Set(ready.flatMap(({ key }) => review.linksByRow.get(key)
+    .filter(({ id }) => !chosenIds.has(id)).map(({ id }) => id)))
   const changes = [
-    ...review.available.filter(({ id, statementMatchKey }) => stagedKeys.has(statementMatchKey)
-      && !chosenIds.has(id)).map(activity => ({ activity, data: { statementMatchKey: null } })),
+    ...review.available.filter(({ id }) => replacedIds.has(id)).map(activity => ({ activity, data: { statementMatchKey: null } })),
     ...ready.map(({ activity, row, key }) => ({
       activity, data: { ...statementCorrection(row, activity), statementMatchKey: key, ...accountFields },
     })),
-    ...unmatchedTracker.filter(({ id, statementMatchKey }) => exclusions[id] && !stagedKeys.has(statementMatchKey)).map(activity => ({
+    ...unmatchedTracker.filter(({ id }) => exclusions[id] && !replacedIds.has(id)).map(activity => ({
       activity, data: { excludedFromCardPoints: true },
     })),
   ]
-  const additions = bankOnly.filter(({ key }) => selectedAdditions[key])
+  const additions = bankOnly.filter(({ key }) => selectedAdditions[key] && !review.linksByRow.get(key).length)
     .map(({ row }) => ({
       data: { ...row, ...accountFields, type: 'card_spend', postedDate: row.date, source: 'bank_statement' },
     }))
@@ -127,12 +138,17 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     + changes.filter(({ data }) => data.excludedFromCardPoints === true && !data.statementMatchKey).length
     + additions.length
   const updates = new Map(changes.map(({ activity, data }) => [activity.id, data]))
-  const before = new Map(getCardMonths(activities, year).map(month => [month.close, month.spendPoints]))
-  const after = new Map(getCardMonths([
+  const affectedYears = new Set([year, ...[...changes, ...additions]
+    .flatMap(({ activity, data }) => [activity?.date, data.date])
+    .filter(Boolean).map(date => Number(date.slice(0, 4)))])
+  const nextActivities = [
     ...activities.map(activity => ({ ...activity, ...updates.get(activity.id) })),
     ...additions.map(({ data }) => data),
-  ], year)
-    .map(month => [month.close, month.spendPoints]))
+  ]
+  const pointsByMonth = ledger => new Map([...affectedYears].flatMap(affectedYear =>
+    getCardMonths(ledger, affectedYear).map(month => [month.close, month.spendPoints])))
+  const before = pointsByMonth(activities)
+  const after = pointsByMonth(nextActivities)
   const changedMonths = [...new Set([...before.keys(), ...after.keys()])].filter(date => (before.get(date) || 0) !== (after.get(date) || 0))
 
   function choose(key, id) {
@@ -335,7 +351,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
                       </ul>
                     )}
                     {!activity && trackerPicker}
-                    {unmatched && !row.excludedFromCardPoints && (
+                    {unmatched && !row.excludedFromCardPoints && !review.linksByRow.get(key).length && (
                       <label className="flex items-start gap-2">
                         <input type="checkbox" className="mt-1" disabled={saving} checked={!!selectedAdditions[key]}
                           onChange={event => setSelectedAdditions(current => ({ ...current, [key]: event.target.checked }))} />
@@ -364,7 +380,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
                     <input type="checkbox" className="mt-1" disabled={saving || !!activity.plannedAs}
                       checked={!!exclusions[activity.id]}
                       onChange={event => setExclusions(current => ({ ...current, [activity.id]: event.target.checked }))} />
-                    Exclude from card status points
+                    {accountKey && (activity.statementAccountKey === accountKey || activity.cardLast4 === statements[0].accountLast4)
+                      ? 'Exclude from card status points'
+                      : 'Confirm this is the statement card and exclude from card status points'}
                   </label>
                 </div>
               )
@@ -377,8 +395,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
               <p>{transactionEdits ? `${transactionEdits} transaction ${transactionEdits === 1 ? 'edit' : 'edits'}` : 'Match links only'}
                 {changedMonths.length === 0 && ' · No change to monthly points'}</p>
               <p>Saving replaces the last review backup.</p>
+              {changeCount > maxReviewWrites && <p role="alert">Save up to {maxReviewWrites} changes per review. Choose fewer statements.</p>}
             </div>
-            <button type="button" disabled={saving || backup === undefined} onClick={apply}
+            <button type="button" disabled={saving || backup === undefined || changeCount > maxReviewWrites} onClick={apply}
               className="rounded-xl bg-alaska-blue px-4 py-2 font-semibold text-white disabled:opacity-40">
               {saving ? 'Saving…' : ready.length ? `Save ${ready.length} ${ready.length === 1 ? 'match' : 'matches'}${transactionEdits ? ' and apply edits' : ''}` : `Apply ${transactionEdits} ${transactionEdits === 1 ? 'edit' : 'edits'}`}
             </button>

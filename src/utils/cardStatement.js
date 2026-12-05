@@ -137,3 +137,10 @@ export function nearbyStatementEntry(row, activity) {
       [row.date, row.purchaseDate].some(bankDate =>
         Math.abs(Date.parse(date) - Date.parse(bankDate)) <= 7 * 86400000))
 }
+
+export function statementRowIdentity(key) {
+  if (!key) return null
+  const [signature, occurrence] = JSON.parse(key)
+  const [account, ...row] = JSON.parse(signature)
+  return { account, fingerprint: JSON.stringify([row, occurrence]) }
+}
