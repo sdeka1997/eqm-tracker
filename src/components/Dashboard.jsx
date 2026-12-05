@@ -1,4 +1,3 @@
-import ThemeSelect from './ThemeSelect'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
@@ -18,7 +17,6 @@ import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
 import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
-import Spinner from './Spinner'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
@@ -48,7 +46,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
+  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -119,13 +117,14 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [statementBackup, setStatementBackup] = useState(undefined)
   const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
-  // Card spend across all years: imported Plaid IDs for deduplication, and the
-  // newest posted date as the sync cutoff. The cutoff must span years, or a
-  // sync from an older tab would re-fetch everything after that year's last
-  // entry and duplicate rows that have no Plaid ID (Teller era, statement import).
   const cardCharges = allActivities.filter(a => a.type === 'card_spend')
   const allPlaidIds = new Set(cardCharges.map(a => a.plaidTxId).filter(Boolean))
-  const latestCardDate = cardCharges.find(a => a.date)?.date || ''
+  const latestImportedCard = cardCharges.find(a => a.date && a.source !== 'bank_statement')
+  // Revisit the latest Plaid day for safe retries. Older imports may lack
+  // Plaid IDs, so begin after their last day.
+  const plaidStartDate = !latestImportedCard ? '' : latestImportedCard.plaidTxId
+    ? latestImportedCard.date
+    : new Date(Date.parse(latestImportedCard.date) + 86400000).toISOString().slice(0, 10)
 
   // Track all imported Flighty IDs across all years for deduplication
   const [allFlightyIds, setAllFlightyIds] = useState(new Set())
@@ -249,7 +248,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <ThemeSelect />
             <select
               value={year}
               onChange={e => setYear(parseInt(e.target.value))}
@@ -260,28 +258,32 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               ))}
             </select>
             <div className="relative" ref={profileMenuRef}>
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName}
-                  className="w-8 h-8 rounded-full border-2 border-white/30 cursor-pointer"
-                  onClick={() => setShowProfileMenu(s => !s)}
-                  onError={e => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex' }}
-                />
-              ) : null}
-              <div
-                className="w-8 h-8 rounded-full border-2 border-white/30 cursor-pointer bg-white/20 items-center justify-center text-sm font-bold text-white"
-                style={{ display: user.photoURL ? 'none' : 'flex' }}
-                onClick={() => setShowProfileMenu(s => !s)}
+              <button
+                type="button"
+                aria-label="Profile"
+                aria-expanded={showProfileMenu}
+                className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border-2 border-white/30 bg-white/20 text-sm font-bold"
+                onClick={() => setShowProfileMenu(open => !open)}
               >
-                {user.displayName?.[0]?.toUpperCase() || '?'}
-              </div>
+                <span aria-hidden="true">{user.displayName?.[0]?.toUpperCase() || '?'}</span>
+                {user.photoURL && (
+                  <img src={user.photoURL} alt="" className="absolute inset-0 h-full w-full object-cover"
+                    onError={event => { event.currentTarget.hidden = true }} />
+                )}
+              </button>
               {showProfileMenu && (
                 <div className="absolute right-0 top-10 bg-white rounded-xl shadow-lg border border-slate-100 py-1 w-44 z-50">
                   <div className="px-3 py-2 border-b border-slate-100">
                     <div className="text-xs font-medium text-slate-700 truncate">{user.displayName}</div>
                     <div className="text-xs text-slate-400 truncate">{user.email}</div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => { setShowProfileMenu(false); setModal('reconcile') }}
+                    className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
+                  >
+                    Reconcile activity
+                  </button>
                   <button
                     onClick={() => { setShowProfileMenu(false); onSignOut() }}
                     className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
@@ -325,6 +327,35 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       )}
 
       <div className="max-w-6xl mx-auto px-4 py-6">
+        {loading ? (
+          <div role="status" aria-busy="true">
+            <span className="sr-only">Loading activities</span>
+            <div aria-hidden="true" className="grid gap-6 lg:grid-cols-5">
+              {[
+                [{ label: 'Status Points', height: 'h-36' }, { label: 'Flights', height: 'h-24' }],
+                [{ label: 'Card Spend', height: 'h-24' }, { label: 'Miscellaneous', height: 'h-14' }],
+              ].map((column, index) => (
+                <div key={column[0].label} className={index === 0 ? 'space-y-6 lg:col-span-3' : 'space-y-6 lg:col-span-2'}>
+                  {column.map(({ label, height }) => (
+                    <div key={label} className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+                      <p className="font-semibold text-slate-800">{label}</p>
+                      <div className={`mt-3 rounded-xl bg-slate-50 motion-safe:animate-pulse ${height}`} />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : error ? (
+          <div role="alert" className="space-y-2 rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-700">
+            <h2 className="font-semibold text-slate-800">Couldn’t load activities</h2>
+            <p>{error}</p>
+            <button type="button" onClick={retryActivities}
+              className="rounded-lg border border-alaska-blue px-3 py-1.5 font-semibold text-alaska-blue hover:underline">
+              Retry
+            </button>
+          </div>
+        ) : (
         <div className="lg:grid lg:grid-cols-5 lg:gap-6 flex flex-col gap-6">
 
           {/* ── Left column (3/5) ── */}
@@ -354,9 +385,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 </div>
               </div>
               <TierProgress earnedPoints={earnedPoints} plannedPoints={plannedPoints} />
-              <button type="button" onClick={() => setModal('reconciliation')} className="text-xs font-medium text-alaska-blue hover:underline">
-                Reconcile with Alaska
-              </button>
               {(() => {
                 const rows = [
                   { label: 'Flights', ...statusBreakdown.flights },
@@ -430,22 +458,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   ) : <span />}
                 </div>
               </div>
-              {loading ? (
-                <div className="flex justify-center py-8">
-                  <Spinner />
-                </div>
-              ) : error ? (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700 space-y-1">
-                  <p className="font-medium">Couldn't load activities</p>
-                  {error.includes('index') ? (
-                    <p>Firestore needs a composite index for this query. Check the browser console — there's a link to create it automatically.</p>
-                  ) : error.includes('configured') || error.includes('projectId') ? (
-                    <p>Firebase isn't configured yet. Fill in your credentials in <code className="bg-red-100 px-1 rounded">.env.local</code> and restart the dev server.</p>
-                  ) : (
-                    <p>{error}</p>
-                  )}
-                </div>
-              ) : activities.filter(a => isFlight(a)).length === 0 ? (
+              {activities.filter(a => isFlight(a)).length === 0 ? (
                 <div className="text-center py-8 space-y-3">
                   <p className="text-sm text-slate-400">No flights yet</p>
                   <button
@@ -488,7 +501,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Card spend */}
             <div data-tour="card">
-            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} onReview={!demo ? () => setModal('card-review') : undefined} />
+            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
@@ -496,6 +509,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
           </div>
         </div>
+        )}
       </div>
 
       {/* Flight setup modal */}
@@ -510,19 +524,43 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {modal && modal !== 'setup' && (
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
           <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="font-semibold text-slate-800">
+            <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
+              {['reconciliation', 'card-review'].includes(modal) && (
+                <button type="button" aria-label="Back to reconciliation" onClick={() => setModal('reconcile')}
+                  className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xl text-slate-600 hover:bg-slate-50">
+                  <span aria-hidden="true">←</span>
+                </button>
+              )}
+              <h2 className="flex-1 font-semibold text-slate-800">
                 {modal === 'flight'     && '✈️ Add Flight'}
                 {modal === 'card'       && '💳 Card Spend'}
                 {modal === 'plaid'      && '💳 Sync Atmos Card'}
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
+                {modal === 'reconcile' && 'Reconcile activity'}
                 {modal === 'reconciliation' && 'Reconcile with Alaska'}
                 {modal === 'card-review' && 'Review bank statement'}
               </h2>
-              <button onClick={() => setModal(null)} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
+              <button type="button" aria-label="Close dialog" onClick={() => setModal(null)}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-500 hover:bg-slate-50">×</button>
             </div>
             <div className="p-5">
+              {modal === 'reconcile' && (
+                <div className="space-y-3">
+                  <button type="button" onClick={() => setModal('reconciliation')}
+                    className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
+                    <span className="block font-medium text-slate-800">Alaska Points Activity</span>
+                    <span className="block text-sm text-slate-600">Compare credited status points using your Alaska CSV.</span>
+                  </button>
+                  {!demo && (
+                    <button type="button" onClick={() => setModal('card-review')}
+                      className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
+                      <span className="block font-medium text-slate-800">Bank of America statements</span>
+                      <span className="block text-sm text-slate-600">Match posted card transactions using your statements.</span>
+                    </button>
+                  )}
+                </div>
+              )}
               {modal === 'reconciliation' && (
                 <AlaskaReconciliation activities={allActivities} year={year} demo={demo} backup={demo ? null : alaskaBackup}
                   onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
@@ -567,7 +605,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 <PlaidSync
                   uid={user.uid}
                   existingPlaidIds={allPlaidIds}
-                  latestCardDate={latestCardDate}
+                  latestCardDate={plaidStartDate}
+                  cardCharges={cardCharges}
+                  statementBackup={statementBackup}
                   onAddActivity={importPlaidActivity}
                   onCancel={() => setModal(null)}
                 />

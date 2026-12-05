@@ -4,6 +4,7 @@ import { usePlaidLink } from 'react-plaid-link'
 import { httpsCallable } from 'firebase/functions'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { functions, db } from '../firebase'
+import { alaskaTicketNumber, plaidStatementCandidates } from '../utils/cardStatement'
 
 const createLinkToken   = httpsCallable(functions, 'createPlaidLinkToken')
 const exchangeToken     = httpsCallable(functions, 'exchangePlaidPublicToken')
@@ -35,7 +36,7 @@ function isCardFee(tx) {
 }
 
 export default function PlaidSync({
-  uid, existingPlaidIds, latestCardDate, onAddActivity, onCancel,
+  uid, existingPlaidIds, latestCardDate, cardCharges, statementBackup, onAddActivity, onCancel,
 }) {
   const [connected, setConnected] = useState(null) // null = loading
   const [institution, setInstitution] = useState('')
@@ -48,11 +49,13 @@ export default function PlaidSync({
   const [saving, setSaving] = useState(false)
   const [linkToken, setLinkToken] = useState(null)
 
-  // Everything on or before this date is assumed already imported (the Teller
-  // era, statement imports). Editable, because the right cutoff depends on what
-  // is already stored. Derived from posted card_spend rows across all years —
-  // the anniversary bonus is a different activity type and never moves this date.
+  // Revisit the latest sync day so late arrivals and partially saved syncs
+  // can be picked up. The user can set an earlier date to backfill.
   const [cutoff, setCutoff] = useState(latestCardDate || '')
+  const [batch, setBatch] = useState(null)
+  const [choices, setChoices] = useState({})
+  const selectedIds = new Set(Object.values(choices).filter(Boolean))
+  const overlaps = batch?.entries.filter(({ candidates }) => candidates.length) || []
   const [cutoffEdited, setCutoffEdited] = useState(false)
 
   // Activities stream in after mount, so adopt the real newest date when it
@@ -105,6 +108,7 @@ export default function PlaidSync({
   async function handleFetchAccounts() {
     setSyncing(true)
     try {
+      const backupId = statementBackup?.id ?? null
       const { data } = await getTransactions({ startDate: cutoff || undefined })
       const fetched = data.accounts || []
       if (fetched.length === 0) { setAccounts([]); return }
@@ -135,23 +139,20 @@ export default function PlaidSync({
     setSyncing(true)
     setStatus(null)
     try {
-      // Start the day after the cutoff so the last imported day is not re-added.
-      const start = cutoff
-        ? new Date(Date.parse(cutoff) + 86400000).toISOString().slice(0, 10)
-        : undefined
-      const { data } = await getTransactions({ startDate: start })
+      // Include the cutoff day so a partial sync can safely retry its last day.
+      const backupId = statementBackup?.id ?? null
+      const { data } = await getTransactions({ startDate: cutoff || undefined })
       const transactions = data.transactions || []
-
-      let added = 0
-      const skips = { payment: 0, pending: 0, imported: 0 }
-
+      const cardLast4ById = new Map((data.accounts || []).map(account => [account.id, account.last4]))
+      const entries = []
+      const seen = new Set(existingPlaidIds)
       for (const tx of transactions) {
-        if (isPayment(tx))                    { skips.payment++;  continue }
-        if (tx.status === 'pending')          { skips.pending++;  continue }
-        if (existingPlaidIds?.has(tx.id))     { skips.imported++; continue }
-
+        if (isPayment(tx) || tx.status === 'pending' || seen.has(tx.id)) continue
+        seen.add(tx.id)
         const date = tx.postedDate || tx.date
-        const imported = await onAddActivity({
+        const ticket = alaskaTicketNumber(tx.originalDescription) || alaskaTicketNumber(tx.description)
+        const cardLast4 = cardLast4ById.get(tx.accountId)
+        const activity = {
           type: 'card_spend',
           date,
           postedDate: date,
@@ -159,28 +160,44 @@ export default function PlaidSync({
           excludedFromCardPoints: isCardFee(tx),
           amount: tx.amount,
           notes: tx.description,
+          ...(ticket ? { airlineTicketNumber: ticket } : {}),
+          ...(cardLast4 ? { cardLast4 } : {}),
           plaidTxId: tx.id,
           source: 'plaid',
-        })
-        if (imported) added++
-        else skips.imported++
+        }
+        entries.push({ activity, candidates: plaidStatementCandidates(activity, cardCharges) })
       }
-
-      if (added > 0) {
-        onCancel()
+      entries.sort((a, b) => a.activity.date.localeCompare(b.activity.date))
+      if (entries.some(({ candidates }) => candidates.length)) {
+        setChoices({})
+        setBatch({ entries, backupId })
       } else {
-        const parts = []
-        if (skips.imported)  parts.push(`${skips.imported} already imported`)
-        if (skips.payment)   parts.push(`${skips.payment} bill payments`)
-        if (skips.pending)   parts.push(`${skips.pending} still pending`)
-        setStatus({
-          info: transactions.length === 0
-            ? `Plaid returned no transactions after ${start || 'the start of history'}.`
-            : `No new transactions. Of ${transactions.length} fetched: ${parts.join(', ')}.`,
-        })
+        await saveEntries(entries, {}, backupId)
       }
     } catch (err) {
       setStatus({ error: err.message })
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function saveEntries(entries, selections, backupId) {
+    let saved = 0
+    for (const { activity, candidates } of entries) {
+      const match = candidates.find(({ id }) => id === selections[activity.plaidTxId])
+      if (await onAddActivity(activity, match, candidates.map(({ id }) => id), backupId)) saved++
+    }
+    setBatch(null)
+    setStatus({ info: saved ? `Saved ${saved} Plaid transactions.` : 'No new Plaid transactions.' })
+  }
+
+  async function saveReview() {
+    setSyncing(true)
+    setStatus(null)
+    try {
+      await saveEntries(batch.entries, choices, batch.backupId)
+    } catch (error) {
+      setStatus({ error: error.message })
     } finally {
       setSyncing(false)
     }
@@ -241,7 +258,7 @@ export default function PlaidSync({
       </div>
 
       <div className="text-xs text-slate-500 bg-slate-50 rounded-xl p-3">
-        <label className="block font-medium text-slate-600 mb-1.5">Import transactions after</label>
+        <label className="block font-medium text-slate-600 mb-1.5">Import transactions on or after</label>
         <input
           type="date"
           value={cutoff}
@@ -249,8 +266,7 @@ export default function PlaidSync({
           className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-alaska-blue"
         />
         <p className="mt-1.5 text-slate-400">
-          Everything on or before this date is treated as already imported, so the
-          Teller-era history is not duplicated.
+          The start date is included. Previously imported Plaid transactions are skipped.
         </p>
       </div>
 
@@ -290,13 +306,43 @@ export default function PlaidSync({
         )
       )}
 
-      <button
-        onClick={handleSync}
-        disabled={syncing}
-        className="w-full bg-alaska-blue hover:bg-blue-800 text-white py-3 rounded-xl text-sm font-semibold disabled:opacity-40 flex items-center justify-center gap-2"
-      >
-        {syncing ? <Spinner size="sm" /> : '💳'} Sync Transactions
-      </button>
+      {batch ? (
+        <section className="space-y-3">
+          <h3 className="font-semibold text-slate-800">Review possible statement duplicates</h3>
+          <p className="text-sm text-slate-600">Confirm each overlap or import it as a separate charge. This sync waits for all decisions.</p>
+          {overlaps.map(({ activity, candidates }) => (
+            <label key={activity.plaidTxId} className="block space-y-1 rounded-lg border border-slate-200 p-3 text-sm">
+              <span className="block">{activity.date} · {activity.notes} · {activity.amount.toFixed(2)}</span>
+              <select value={choices[activity.plaidTxId] ?? ''} disabled={syncing}
+                className="w-full rounded-md border border-slate-200 p-1"
+                onChange={event => {
+                  const value = event.target.value
+                  setChoices(current => ({ ...current, [activity.plaidTxId]: value }))
+                }}>
+                <option value="">Choose how to handle this charge</option>
+                <option value="separate">Import as a separate charge</option>
+                {candidates.map(candidate => (
+                  <option key={candidate.id} value={candidate.id}
+                    disabled={selectedIds.has(candidate.id) && choices[activity.plaidTxId] !== candidate.id}>
+                    {candidate.date} · {candidate.notes} · {candidate.cardLast4 ? `Card ••${candidate.cardLast4}` : 'Confirm same card'}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <button type="button" onClick={saveReview}
+            disabled={syncing || overlaps.some(({ activity }) => !choices[activity.plaidTxId])}
+            className="w-full rounded-xl bg-alaska-blue py-3 text-sm font-semibold text-white disabled:opacity-40">
+            {syncing ? 'Saving…' : 'Save sync decisions'}
+          </button>
+          <button type="button" disabled={syncing} onClick={() => setBatch(null)} className="text-sm text-alaska-blue">Discard sync review</button>
+        </section>
+      ) : (
+        <button onClick={handleSync} disabled={syncing || statementBackup === undefined}
+          className="w-full rounded-xl bg-alaska-blue py-3 text-sm font-semibold text-white disabled:opacity-40">
+          {syncing ? 'Syncing…' : 'Sync Transactions'}
+        </button>
+      )}
 
       <div className="flex gap-2">
         <button onClick={onCancel} className="flex-1 border border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-medium hover:bg-slate-50">

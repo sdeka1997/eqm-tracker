@@ -1,3 +1,4 @@
+import ReconciliationUpload from './ReconciliationUpload'
 import { useState } from 'react'
 import { compareAlaskaActivity, parseAlaskaActivity } from '../utils/alaskaReconciliation'
 
@@ -116,24 +117,15 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
 
   return (
     <div className="space-y-4">
-      <label className="block space-y-2 text-sm text-slate-700">
-        <span className="block">Upload your Alaska Points Activity CSV</span>
-        <input type="file" accept=".csv,text/csv" onChange={readFile} disabled={reading || saving}
-          className="block w-full text-xs file:mr-3 file:rounded-full file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-semibold file:text-slate-700" />
-      </label>
-      <p className="text-xs text-slate-500">The file is read in this browser. The comparison uses the dates present in your export.</p>
-      {reading && <p role="status" className="text-sm text-slate-500">Reading activity…</p>}
-      {backup && onApply && (
-        <div className="rounded-xl border border-slate-200 p-3 text-sm">
-          {restoreId === backup.id ? (
-            <div className="space-y-2">
-              <p>Restore the {backup.entries.length} changes from the last Alaska CSV update?</p>
-              <button type="button" disabled={saving} onClick={() => save(true)} className="mr-3 font-semibold text-alaska-blue hover:underline">Confirm restore</button>
-              <button type="button" disabled={saving} onClick={() => setRestoreId(null)} className="text-slate-600 hover:underline">Cancel</button>
-            </div>
-          ) : <button type="button" disabled={saving} onClick={() => setRestoreId(backup.id)} className="font-semibold text-alaska-blue hover:underline">Restore last Alaska CSV update</button>}
-        </div>
-      )}
+      <ReconciliationUpload
+        label={report ? 'Choose a different CSV' : 'Choose Alaska CSV'}
+        description="Alaska Points Activity export"
+        busyLabel="Reading activity…"
+        reading={reading}
+        disabled={saving}
+        accept=".csv,text/csv"
+        onChange={readFile}
+      />
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {report && !scopedReport && <p className="text-sm text-slate-600">This file has no activity in {year}. Change the dashboard year to compare a different year.</p>}
@@ -267,6 +259,20 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
             </div>
           )}
         </div>
+      )}
+      {backup && onApply && (
+        <details className="border-t border-slate-200 pt-3 text-sm text-slate-600">
+          <summary className="cursor-pointer">Last review backup · {backup.entries.length.toLocaleString()} changes</summary>
+          <div className="mt-2">
+            {restoreId === backup.id ? (
+              <div className="space-y-2">
+                <p>Restore the {backup.entries.length} changes from the last Alaska CSV update?</p>
+                <button type="button" disabled={saving} onClick={() => save(true)} className="mr-3 font-semibold text-alaska-blue hover:underline">Confirm restore</button>
+                <button type="button" disabled={saving} onClick={() => setRestoreId(null)} className="text-slate-600 hover:underline">Cancel</button>
+              </div>
+            ) : <button type="button" disabled={saving} onClick={() => setRestoreId(backup.id)} className="font-semibold text-alaska-blue hover:underline">Restore last Alaska CSV update</button>}
+          </div>
+        </details>
       )}
     </div>
   )

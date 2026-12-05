@@ -6,11 +6,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
       // Resolve appearance before the first paint.
-      let appearance;
-      try { appearance = localStorage.getItem('atmos_theme'); } catch {}
-      document.documentElement.dataset.theme = appearance === 'light' || appearance === 'dark'
-        ? appearance
-        : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      const systemAppearance = matchMedia('(prefers-color-scheme: dark)');
+      function applySystemAppearance() {
+        document.documentElement.dataset.theme = systemAppearance.matches ? 'dark' : 'light';
+      }
+      applySystemAppearance();
+      systemAppearance.addEventListener('change', applySystemAppearance);
     </script>
     <title>Atmos Tracker</title>
   </head>
