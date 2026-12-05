@@ -151,7 +151,7 @@ export default function PlaidSync({
           notes: tx.description,
           plaidTxId: tx.id,
           source: 'plaid',
-          // Preserve the posting year on the record. Totals use the statement closing date.
+          // Preserve the posting year on the record. Totals group by posting month.
           year: parseInt(tx.date.slice(0, 4)),
         })
         added++

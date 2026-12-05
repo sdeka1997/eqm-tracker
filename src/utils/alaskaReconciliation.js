@@ -1,4 +1,4 @@
-import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardCycles, getStatementClose, summarizeCardCycle } from './calculations.js'
+import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardMonths } from './calculations.js'
 
 const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
 const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
@@ -100,153 +100,19 @@ export function parseAlaskaActivity(text) {
     (row.status.toLowerCase() === 'credited' && (row.key || row.kind === 'card' || row.kind === 'bonus'))) }
 }
 
-export const spendRules = [
-  { id: 'periodNearest', label: 'Period · nearest' },
-  { id: 'periodDown', label: 'Period · round down' },
-  { id: 'periodUp', label: 'Period · round up' },
-  { id: 'transactionNearest', label: 'Each transaction · nearest' },
-  { id: 'transactionDown', label: 'Each transaction · truncate' },
-  { id: 'carry', label: 'Period · carry remainder' },
-]
-
-export function calculateSpendRules(charges, carryIn = 0) {
-  const cents = charges.map(charge => Math.round((charge.amount || 0) * 100))
-  const total = cents.reduce((sum, amount) => sum + amount, 0)
-  const carry = Math.floor((total + carryIn) / 200)
-  return {
-    points: {
-      periodNearest: Math.round(total / 200),
-      periodDown: Math.floor(total / 200),
-      periodUp: Math.ceil(total / 200),
-      transactionNearest: cents.reduce((sum, amount) => sum + Math.sign(amount) * Math.round(Math.abs(amount) / 200), 0),
-      transactionDown: cents.reduce((sum, amount) => sum + Math.trunc(amount / 200), 0),
-      carry,
-    },
-    carryOut: total + carryIn - carry * 200,
-  }
-}
-
-export function getSpendAssignments(rows, period) {
-  const owners = new Map()
-  const transactions = new Map()
-  for (const row of rows) {
-    const estimate = row.spendComparison?.[period]
-    if (!estimate) continue
-    for (const charge of estimate.charges) {
-      owners.set(charge.id, estimate.close)
-      transactions.set(charge.id, charge)
-    }
-    for (const charge of estimate.nearby) transactions.set(charge.id, charge)
-  }
-  return { owners, transactions }
-}
-
-export function toggleSpendAssignment(overrides, defaults, transactionId, periodClose) {
-  const original = defaults.get(transactionId) ?? null
-  const owner = overrides.has(transactionId) ? overrides.get(transactionId) : original
-  if (owner !== null && owner !== periodClose) return overrides
-  const next = new Map(overrides)
-  const destination = owner === periodClose ? null : periodClose
-  if (destination === original) next.delete(transactionId)
-  else next.set(transactionId, destination)
-  return next
-}
-
-export function getAdjustedCarry(estimate, adjustments) {
-  let carry = estimate.carryIn
-  const year = estimate.close.slice(0, 4)
-  for (const [close, cents] of adjustments) {
-    if (close < estimate.close && close.startsWith(year + '-')) carry += cents
-  }
-  return ((carry % 200) + 200) % 200
-}
-
-export function scoreSpendRules(rows) {
-  const comparable = rows.filter(row => row.points > 0 &&
-    row.spendComparison?.statement?.charges.length && row.spendComparison?.calendar?.charges.length)
-  return {
-    count: comparable.length,
-    rules: spendRules.map(rule => ({
-      ...rule,
-      scores: Object.fromEntries(['statement', 'calendar'].map(period => {
-        const errors = comparable.map(row =>
-          Math.abs(row.spendComparison[period].rulePoints[rule.id] - row.points))
-        return [period, {
-          matches: errors.filter(error => error === 0).length,
-          error: errors.reduce((sum, error) => sum + error, 0),
-        }]
-      })),
-    })),
-  }
-}
-
-const boundaryDays = 3
-
-function offsetDate(date, days) {
-  const result = new Date(date)
-  result.setUTCDate(result.getUTCDate() + days)
-  return result.toISOString().slice(0, 10)
-}
-
-export function compareAlaskaActivity(report, activities, { closingDay, today = getToday() } = {}) {
-  const years = new Set()
-  for (const row of report.rows) {
-    if (row.kind !== 'card') continue
-    const year = Number(row.date.slice(0, 4))
-    years.add(year - 1)
-    years.add(year)
-  }
+export function compareAlaskaActivity(report, activities, { today = getToday() } = {}) {
+  const years = new Set([Number(report.start.slice(0, 4)), Number(report.end.slice(0, 4))])
   const charges = activities.filter(item => item.type === 'card_spend' && item.date && item.date <= today)
-  function closedPeriods(day) {
-    return [...years].flatMap(year => getCardCycles(charges, year, day))
-      .filter(cycle => cycle.close && cycle.close <= today)
-      .map(cycle => ({ close: cycle.close, points: summarizeCardCycle(cycle.items, cycle.close, today).earned, charges: cycle.items }))
-      .sort((a, b) => b.close.localeCompare(a.close))
-  }
-
-  function indexPeriods(day) {
-    const periods = closedPeriods(day).sort((a, b) => a.close.localeCompare(b.close))
-    let previousYear
-    let carry = 0
-    return new Map(periods.map(period => {
-      const year = period.close.slice(0, 4)
-      if (year !== previousYear) carry = 0
-      previousYear = year
-      const carryIn = carry
-      carry = calculateSpendRules(period.charges, carryIn).carryOut
-      return [period.close, { ...period, carryIn, carryOut: carry }]
-    }))
-  }
-
-  const statements = indexPeriods(closingDay)
-  const calendarMonths = indexPeriods(null)
-
-  function withBoundaryCharges(periods, close, day) {
-    if (close > today) return undefined
-    const period = periods.get(close)
-    const firstOfMonth = close.slice(0, 7) + '-01'
-    const previousMonth = offsetDate(firstOfMonth, -1).slice(0, 7) + '-01'
-    const previousClose = getStatementClose(previousMonth, day)
-    const start = offsetDate(previousClose, 1)
-    const earliest = offsetDate(start, -boundaryDays)
-    const latest = offsetDate(close, boundaryDays)
-    const nearby = charges.filter(charge =>
-      (charge.date >= earliest && charge.date < start) ||
-      (charge.date > close && charge.date <= latest))
-    if (!period && !nearby.length) return undefined
-    const periodCharges = period?.charges ?? []
-    const previousPeriod = [...periods.values()].findLast(item =>
-      item.close < close && item.close.slice(0, 4) === close.slice(0, 4))
-    const carryIn = period?.carryIn ?? previousPeriod?.carryOut ?? 0
-    const { points: rulePoints } = calculateSpendRules(periodCharges, carryIn)
-    return { close, points: period?.points ?? 0, charges: periodCharges, nearby, carryIn, rulePoints }
-  }
+  const cardMonths = [...years].flatMap(year => getCardMonths(charges, year, today))
+    .filter(month => month.close && month.close <= today && month.close >= report.start && month.close <= report.end)
+  const byClose = new Map(cardMonths.map(month => [month.close, month]))
   const cardCreditsByMonth = new Map()
   for (const row of report.rows) {
     if (row.kind !== 'card') continue
     const month = row.date.slice(0, 7)
     cardCreditsByMonth.set(month, (cardCreditsByMonth.get(month) || 0) + 1)
   }
+
   const flights = activities.filter(a => isFlight(a) && !isManualFlight(a) &&
     countsTowardStatus(a, today) && a.date <= today &&
     a.date >= report.start && a.date <= report.end)
@@ -275,20 +141,23 @@ export function compareAlaskaActivity(report, activities, { closingDay, today = 
     const bonusCandidates = row.kind === 'bonus' ? bonuses.get(row.date) || [] : []
     const bonus = bonusCandidates.length === 1 && alaskaBonusCounts.get(row.date) === 1 ? bonusCandidates[0] : undefined
     const matchedActivity = flight || bonus
-    const trackerPoints = matchedActivity ? matchedActivity.statusPoints || 0 : null
+    const isCard = row.kind === 'card'
+    const cardMonth = isCard ? byClose.get(row.date) : undefined
+    const uniqueCardCredit = cardCreditsByMonth.get(row.date.slice(0, 7)) === 1
+    const trackerPoints = isCard
+      ? (uniqueCardCredit ? cardMonth?.spendPoints ?? null : null)
+      : (matchedActivity ? matchedActivity.statusPoints || 0 : null)
     const result = trackerPoints !== null ? (trackerPoints === row.points ? 'Match' : 'Points differ')
       : !row.key || duplicate ? 'Needs review' : 'Alaska only'
-    const month = row.date.slice(0, 7)
-    const canComparePeriods = row.kind === 'card' && row.date === getStatementClose(row.date, null) &&
-      cardCreditsByMonth.get(month) === 1
-    const statementClose = canComparePeriods ? getStatementClose(month + '-01', closingDay) : null
-    const spendComparison = canComparePeriods ? {
-      statement: withBoundaryCharges(statements, statementClose, closingDay),
-      calendar: withBoundaryCharges(calendarMonths, row.date, null),
-    } : null
-    return { ...row, trackerPoints, result, spendComparison }
-  }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review' ||
-    (row.kind === 'card' && (row.spendComparison?.statement || row.spendComparison?.calendar)))
+    return { ...row, trackerPoints, result, cardMonth }
+  }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review')
+  const cardRows = rows.filter(row => row.kind === 'card')
+  for (const month of cardMonths) {
+    if (cardCreditsByMonth.has(month.close.slice(0, 7))) continue
+    cardRows.push({ id: month.close, date: month.close, points: null, trackerPoints: month.spendPoints, result: 'No Alaska credit in CSV', cardMonth: month })
+  }
+  cardRows.sort((a, b) => b.date.localeCompare(a.date))
+
   const trackerOnly = flights.filter(flight => {
     if (!flight.statusPoints) return false
     const key = flightKey(flight.date, flight.flightNumber, flight.origin, flight.destination)
@@ -297,7 +166,6 @@ export function compareAlaskaActivity(report, activities, { closingDay, today = 
   const totals = { alaska: 0, compared: 0, difference: 0, unresolved: 0, unresolvedPoints: 0 }
   for (const row of rows) {
     totals.alaska += row.points
-    if (row.kind === 'card') continue
     if (row.trackerPoints === null) {
       totals.unresolved++
       totals.unresolvedPoints += row.points
@@ -306,5 +174,5 @@ export function compareAlaskaActivity(report, activities, { closingDay, today = 
       totals.difference += row.trackerPoints - row.points
     }
   }
-  return { rows, trackerOnly, totals }
+  return { rows, cardRows, trackerOnly, totals }
 }

@@ -46,22 +46,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const [statementClosingDay, setStatementClosingDay] = useState(undefined)
-  const [statementSettingsError, setStatementSettingsError] = useState(false)
-  const { activities, allActivities, cardCycles, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity } = useActivities(user.uid, year, statementClosingDay)
-
-  async function saveStatementClosingDay(day) {
-    setStatementSettingsError(false)
-    if (demo) {
-      setStatementClosingDay(day)
-      return
-    }
-    try {
-      await setDoc(doc(db, 'users', user.uid), { statementClosingDay: day }, { merge: true })
-    } catch {
-      setStatementSettingsError(true)
-    }
-  }
+  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity } = useActivities(user.uid, year)
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -122,7 +107,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     if (demo) return
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
-      setStatementClosingDay(snap.data()?.statementClosingDay)
     })
   }, [user.uid])
 
@@ -487,7 +471,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Card spend */}
             <div data-tour="card">
-            <CardSpendSection cycles={cardCycles} cardCharges={cardCharges} closingDay={statementClosingDay} onClosingDayChange={saveStatementClosingDay} settingsError={statementSettingsError} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
+            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
@@ -522,7 +506,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             </div>
             <div className="p-5">
               {modal === 'reconciliation' && (
-                <AlaskaReconciliation activities={allActivities} closingDay={statementClosingDay} year={year} />
+                <AlaskaReconciliation activities={allActivities} year={year} />
               )}
               {modal === 'flight' && (
                 <FlightForm

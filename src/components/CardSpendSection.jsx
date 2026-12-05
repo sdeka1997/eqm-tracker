@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { summarizeCardCycle, isProjectionAwaitingMatch, isProjectionOverdue, getToday, projectionSnapshot, rankChargeSuggestions } from '../utils/calculations'
+import { getCardMonths, isProjectionAwaitingMatch, isProjectionOverdue, getToday, projectionSnapshot, rankChargeSuggestions } from '../utils/calculations'
 import MatchPicker, { dayGapLabel, FlagNote } from './MatchPicker'
 import Modal from './Modal'
 import { useEscapeClose } from '../hooks/useEscapeClose'
@@ -7,7 +7,7 @@ import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
 
-const statementMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' })
+const cardMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' })
 
 function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const isBonus = activity.type === 'anniversary_bonus'
@@ -110,19 +110,19 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
   )
 }
 
-export default function CardSpendSection({ cycles, cardCharges, closingDay, onClosingDayChange, settingsError, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected }) {
+export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
   const { requestDelete, undo, queue: undoQueue, pendingIds } = useUndoDelete(onDelete)
   const deleteItem = a => requestDelete(a.id, a.type === 'anniversary_bonus' ? 'Anniversary bonus' : a.notes || 'Card spend')
 
-  const hasCardItems = cycles.some(cycle => cycle.items.some(a => !pendingIds.has(a.id)))
   const [editingProjection, setEditingProjection] = useState(null)
   const today = getToday()
-
-  const closingDayUnset = closingDay === undefined
-  const closingDayLabel = closingDayUnset ? 'Set statement closing day' : 'Change statement closing day'
+  const visibleMonths = pendingIds.size ? getCardMonths(
+    months.flatMap(month => month.items).filter(item => !pendingIds.has(item.id)), year, today,
+  ) : months
+  const hasCardItems = visibleMonths.length > 0
 
   async function handleSaveDate(newDate) {
     if (newDate && newDate !== editingActivity.date) {
@@ -138,30 +138,6 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="font-semibold text-slate-800">Card Spend</h2>
-              <span
-                title={closingDayLabel}
-                className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-alaska-blue focus-within:ring-2 focus-within:ring-alaska-blue"
-              >
-                <span aria-hidden="true" className="relative mt-0.5 h-3.5 w-4 rounded-sm border border-current">
-                  <span className="absolute inset-x-0 top-[3px] border-t border-current" />
-                  <span className="absolute -top-1 left-[3px] right-[3px] h-1.5 border-x border-current" />
-                </span>
-                {closingDayUnset && (
-                  <span aria-hidden="true" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />
-                )}
-                <select
-                  aria-label={closingDayLabel}
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                  value={closingDayUnset ? 'unset' : closingDay ?? ''}
-                  onChange={e => onClosingDayChange(e.target.value ? Number(e.target.value) : null)}
-                >
-                  {closingDayUnset && <option value="unset" disabled>Choose closing day</option>}
-                  <option value="">Month end</option>
-                  {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
-                    <option key={day} value={day}>{day}</option>
-                  ))}
-                </select>
-              </span>
               <button onClick={onAddManual} className="text-xs text-alaska-blue hover:underline font-medium">+ Add</button>
             </div>
             {onSync && (hasCardItems || cardConnected) && (
@@ -174,8 +150,6 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
             )}
           </div>
         </div>
-
-        {settingsError && <p role="alert" className="mb-3 text-xs text-red-600">Could not save the statement closing day.</p>}
 
         <UndoToasts queue={undoQueue} onUndo={undo} />
 
@@ -193,13 +167,10 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
           </div>
         ) : (
         <div className="space-y-2">
-          {cycles.map(({ key, close, items: cycleItems }) => {
-            const items = cycleItems.filter(a => !pendingIds.has(a.id))
-              .sort((a, b) => (b.type === 'card_projection') - (a.type === 'card_projection'))
-            if (!items.length) return null
+          {visibleMonths.map(({ key, close, items: monthItems, spend, points }) => {
+            const items = [...monthItems].sort((a, b) => (b.type === 'card_projection') - (a.type === 'card_projection'))
             const overdueCount = items.filter(a => a.type === 'card_projection' && isProjectionOverdue(a, today)).length
-            const { spend, points } = summarizeCardCycle(items, close, today)
-            const isOpen = expanded === key || (expanded === null && key === cycles[0].key)
+            const isOpen = expanded === key || (expanded === null && key === visibleMonths[0].key)
 
             return (
               <div key={key} className="border border-slate-100 rounded-xl overflow-hidden">
@@ -208,7 +179,7 @@ export default function CardSpendSection({ cycles, cardCharges, closingDay, onCl
                   className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 transition-colors text-left"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="text-sm font-semibold text-slate-800">{close ? statementMonthFormat.format(new Date(close)) : 'No date'}</span>
+                    <span className="text-sm font-semibold text-slate-800">{close ? cardMonthFormat.format(new Date(close)) : 'No date'}</span>
                     {spend > 0 && (
                       <span className="text-xs text-slate-400">
                         ${spend.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}

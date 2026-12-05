@@ -5,9 +5,9 @@ import {
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
-import { getCardCycles, getStatusBreakdown, getToday } from '../utils/calculations'
+import { getCardMonths, getStatusBreakdown, getToday } from '../utils/calculations'
 
-export function useActivities(uid, year, closingDay) {
+export function useActivities(uid, year) {
   const [allActivities, setActivities] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -83,10 +83,10 @@ export function useActivities(uid, year, closingDay) {
   }, [])
 
   const activities = allActivities.filter(a => a.year === year)
-  const cardCycles = getCardCycles(allActivities, year, closingDay)
-  const statusBreakdown = getStatusBreakdown(activities, cardCycles, today)
+  const cardMonths = getCardMonths(allActivities, year, today)
+  const statusBreakdown = getStatusBreakdown(activities, cardMonths, today)
   const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, cardCycles, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity }
+  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity }
 }

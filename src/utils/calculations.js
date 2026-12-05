@@ -157,52 +157,65 @@ export function calculateCardPoints(amount) {
   return Math.floor((amount || 0) / 2)
 }
 
-export function getStatementClose(date, closingDay) {
+function getMonthEnd(date) {
   const [year, month] = date.split('-').map(Number)
-  function closeForMonth(monthIndex) {
-    const lastDay = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
-    const day = closingDay >= 1 && closingDay <= 31 ? Math.min(closingDay, lastDay) : lastDay
-    return new Date(Date.UTC(year, monthIndex, day)).toISOString().slice(0, 10)
-  }
-  const close = closeForMonth(month - 1)
-  return date <= close ? close : closeForMonth(month)
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
 }
 
-export const roundCardSpendPoints = spend => Math.round(spend / 2)
+function awardCardPoints(balance) {
+  const points = Math.max(0, Math.floor(balance / 200))
+  return { points, remainder: balance - points * 200 }
+}
 
-export function summarizeCardCycle(items, close, today = getToday()) {
-  let spend = 0
-  let projected = 0
-  let bonus = 0
-  let earnedBonus = 0
-  for (const a of items) {
-    if (a.type === 'card_spend') spend += a.amount || 0
-    if (a.type === 'card_projection' && a.date > today) projected += a.amount || 0
-    if (a.type === 'anniversary_bonus') {
-      const points = a.statusPoints || 0
-      bonus += points
-      if ((a.date || '') <= today) earnedBonus += points
+export function getCardMonths(activities, year, today = getToday()) {
+  const months = new Map()
+  for (const activity of activities) {
+    if (!isCardItem(activity)) continue
+    const activityYear = activity.date ? Number(activity.date.slice(0, 4)) : activity.year
+    if (activityYear !== year) continue
+    const close = activity.date ? getMonthEnd(activity.date) : ''
+    if (!months.has(close)) months.set(close, { key: close, close, items: [] })
+    months.get(close).items.push(activity)
+  }
+
+  let postedCarry = 0
+  let projectedCarry = 0
+  // Start at zero in January. Keep cents so fractional points and refunds
+  // carry exactly, including a negative balance that earns no points.
+  return [...months.values()].sort((a, b) => a.close.localeCompare(b.close)).map(month => {
+    let posted = 0
+    let projected = 0
+    let earnedBonus = 0
+    let plannedBonus = 0
+    for (const item of month.items) {
+      const cents = Math.round((item.amount || 0) * 100)
+      if (item.type === 'card_spend') posted += cents
+      if (item.type === 'card_projection' && item.date > today) projected += cents
+      if (item.type === 'anniversary_bonus') {
+        if ((item.date || '') <= today) earnedBonus += item.statusPoints || 0
+        else plannedBonus += item.statusPoints || 0
+      }
     }
-  }
-  const points = roundCardSpendPoints(spend + projected) + bonus
-  const earned = earnedBonus + (close <= today ? roundCardSpendPoints(spend) : 0)
-  return { spend: spend + projected, points, earned, planned: points - earned }
+    const postedResult = awardCardPoints(posted + postedCarry)
+    const projectedResult = awardCardPoints(posted + projected + projectedCarry)
+    postedCarry = postedResult.remainder
+    projectedCarry = projectedResult.remainder
+    const earned = earnedBonus + (month.close <= today ? postedResult.points : 0)
+    const points = earnedBonus + plannedBonus + projectedResult.points
+    return {
+      ...month,
+      spend: (posted + projected) / 100,
+      postedSpend: posted / 100,
+      spendPoints: postedResult.points,
+      carry: postedCarry / 100,
+      points,
+      earned,
+      planned: points - earned,
+    }
+  }).reverse()
 }
 
-export function getCardCycles(activities, year, closingDay) {
-  const cycles = new Map()
-  for (const a of activities) {
-    if (!isCardItem(a)) continue
-    const close = a.date ? getStatementClose(a.date, closingDay) : ''
-    const creditDate = a.type === 'anniversary_bonus' ? a.date : close
-    if ((creditDate ? Number(creditDate.slice(0, 4)) : a.year) !== year) continue
-    if (!cycles.has(close)) cycles.set(close, { key: close, close, items: [] })
-    cycles.get(close).items.push(a)
-  }
-  return [...cycles.values()].sort((a, b) => b.close.localeCompare(a.close))
-}
-
-export function getStatusBreakdown(activities, cycles, today = getToday()) {
+export function getStatusBreakdown(activities, months, today = getToday()) {
   const totals = {
     flights: { earned: 0, planned: 0 },
     card: { earned: 0, planned: 0 },
@@ -213,8 +226,7 @@ export function getStatusBreakdown(activities, cycles, today = getToday()) {
     const group = isFlight(a) ? totals.flights : totals.misc
     group[(a.date || '') <= today ? 'earned' : 'planned'] += a.statusPoints || 0
   }
-  for (const cycle of cycles) {
-    const { earned, planned } = summarizeCardCycle(cycle.items, cycle.close, today)
+  for (const { earned, planned } of months) {
     totals.card.earned += earned
     totals.card.planned += planned
   }

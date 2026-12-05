@@ -69,7 +69,7 @@ const STEPS = [
   {
     targets: () => [tour('card')],
     title: 'Credit card spend',
-    body: () => 'Card spend earns 1 status point per $2, totaled by statement cycle. Signed-in users link their card through Plaid; try a simulated sync to pull in new transactions.',
+    body: () => 'Card spend earns 1 status point per $2, totaled by posting month with unused spend carried forward. Signed-in users link their card through Plaid; try a simulated sync to pull in new transactions.',
     waitFor: 'cardSynced',
     hint: 'Click Sync to continue',
   },
