@@ -18,6 +18,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
   const [reading, setReading] = useState(false)
   const [choices, setChoices] = useState({})
   const [lastQueuedKey, setLastQueuedKey] = useState(null)
+  const [batchQueued, setBatchQueued] = useState(0)
   const readySectionRef = useRef(null)
   const queuedRowRef = useRef(null)
   const [deferred, setDeferred] = useState({})
@@ -97,12 +98,13 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     const verifiedCard = candidate && (accountKey
       ? candidate.statementAccountKey === accountKey || candidate.cardLast4 === statements[0].accountLast4
       : false)
-    const automatic = verifiedCard && suggested.includes(candidate) && candidateCount.get(candidate.id) === 1
+    const clearMatch = candidate && suggested.includes(candidate) && candidateCount.get(candidate.id) === 1
       && (ticketMatch || suggested.length === 1)
     const activity = choices[key] === undefined
-      ? (automatic ? candidate : undefined)
+      ? (verifiedCard && clearMatch ? candidate : undefined)
       : available.find(({ id }) => id === choices[key])
-    return { key, row, activity, suggested, available }
+    const cardConfirmation = accountKey && choices[key] === undefined && clearMatch && !verifiedCard ? candidate : null
+    return { key, row, activity, suggested, available, cardConfirmation }
   })
   const chosenIds = new Set(items.flatMap(({ activity }) => activity ? [activity.id] : []))
   const ready = items.filter(({ activity }) => activity)
@@ -112,6 +114,8 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     ...item, suggested: item.suggested.filter(({ id }) => !chosenIds.has(id)),
   }))
   const needsDecision = openItems.filter(({ suggested }) => suggested.length)
+  const cardConfirmations = needsDecision.filter(({ cardConfirmation }) => cardConfirmation
+    && !chosenIds.has(cardConfirmation.id))
   const bankOnly = openItems.filter(({ suggested }) => !suggested.length)
   const pendingIds = new Set(needsDecision.flatMap(({ suggested }) => suggested.map(({ id }) => id)))
   const dates = rows.map(row => row.date).sort()
@@ -158,6 +162,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
   const changedMonths = [...new Set([...before.keys(), ...after.keys()])].filter(date => (before.get(date) || 0) !== (after.get(date) || 0))
 
   function choose(key, id) {
+    setBatchQueued(0)
     setChoices(current => ({ ...current, [key]: id }))
     setLastQueuedKey(current => id ? key : current === key ? null : current)
     setSelectedAdditions(current => ({ ...current, [key]: false }))
@@ -165,6 +170,14 @@ export default function CardStatementReview({ activities, year, backup, onApply,
       setRejected(current => ({ ...current, [key]: (current[key] || []).filter(candidate => candidate !== id) }))
       setExclusions(current => ({ ...current, [id]: false }))
     }
+  }
+
+  function confirmStatementCard() {
+    setBatchQueued(cardConfirmations.length)
+    setChoices(current => ({
+      ...current,
+      ...Object.fromEntries(cardConfirmations.map(({ key, cardConfirmation }) => [key, cardConfirmation.id])),
+    }))
   }
 
   function defer(key, id) {
@@ -190,6 +203,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     setSelectedAdditions({})
     setChoices({})
     setLastQueuedKey(null)
+    setBatchQueued(0)
     setDeferred({})
     setRejected({})
     setExclusions({})
@@ -288,6 +302,37 @@ export default function CardStatementReview({ activities, year, backup, onApply,
       </div>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {rows.length > 0 && <>
+        {cardConfirmations.length > 0 && (
+          <section aria-label="Confirm the statement card" className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <p className="font-semibold text-slate-800">
+              {cardConfirmations.length.toLocaleString()} clear {cardConfirmations.length === 1 ? 'match needs' : 'matches need'} card confirmation
+            </p>
+            <p className="text-xs text-slate-600">
+              These ledger entries have no saved card number. If they belong to the card ending in {statements[0].accountLast4},
+              confirm to move them to Ready to apply. Save matches when you’re ready.
+            </p>
+            <details className="text-xs text-slate-700">
+              <summary className="cursor-pointer">Review these matches</summary>
+              <ul className="mt-2 max-h-48 divide-y divide-slate-200 overflow-y-auto">
+                {cardConfirmations.map(({ key, row, cardConfirmation }) => (
+                  <li key={key} className="space-y-0.5 py-2">
+                    <p>{row.date} · {row.notes} · {money.format(row.amount)}</p>
+                    <p className="text-slate-600">Ledger · {describeActivity(cardConfirmation)}</p>
+                  </li>
+                ))}
+              </ul>
+            </details>
+            <button type="button" disabled={saving} onClick={confirmStatementCard}
+              className="rounded-lg border border-alaska-blue px-3 py-1.5 text-xs font-semibold text-alaska-blue hover:underline">
+              Confirm card ending in {statements[0].accountLast4}
+            </button>
+          </section>
+        )}
+        {batchQueued > 0 && (
+          <p role="status" className="text-xs text-slate-600">
+            Moved {batchQueued.toLocaleString()} {batchQueued === 1 ? 'match' : 'matches'} to Ready to apply. Save matches when you’re ready.
+          </p>
+        )}
         {changedMonths.length > 0 && (
           <section className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <h3 className="font-semibold text-slate-800">Estimated monthly card points after saving</h3>
