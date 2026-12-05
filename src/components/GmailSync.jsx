@@ -24,7 +24,10 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
   const [summary, setSummary] = useState({ added: 0, cancelled: 0, failedBatches: [] })
   const [debugLog, setDebugLog] = useState([])
   const [debugOpen, setDebugOpen] = useState(false)
-  const isDev = window.location.hostname === 'localhost'
+  const hostname = window.location.hostname
+  const showDebug = hostname === 'localhost' || hostname === '127.0.0.1'
+    || import.meta.env.VITE_VERCEL_ENV === 'preview'
+    || /^eqm-tracker-git-[a-z0-9-]+-sdeka1997s-projects\.vercel\.app$/.test(hostname)
   const [currentToken, setCurrentToken] = useState(accessToken)
   const [geminiKey, setGeminiKey] = useState('')
   const [geminiKeyInput, setGeminiKeyInput] = useState('')
@@ -345,7 +348,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
             <p className="text-xs text-amber-700/80 break-words">{summary.failedBatches[0].message}</p>
           </div>
         )}
-        {isDev && debugLog.length > 0 && (
+        {showDebug && debugLog.length > 0 && (
           <div className="border border-slate-200 rounded-xl overflow-hidden text-xs">
             <button
               onClick={() => setDebugOpen(o => !o)}
