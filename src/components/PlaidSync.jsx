@@ -142,6 +142,7 @@ export default function PlaidSync({
         : undefined
       const { data } = await getTransactions({ startDate: start })
       const transactions = data.transactions || []
+      const cardLast4ById = new Map((data.accounts || []).map(account => [account.id, account.last4]))
 
       let added = 0
       const skips = { payment: 0, pending: 0, imported: 0 }
@@ -153,6 +154,7 @@ export default function PlaidSync({
 
         const date = tx.postedDate || tx.date
         const ticket = alaskaTicketNumber(tx.originalDescription) || alaskaTicketNumber(tx.description)
+        const cardLast4 = cardLast4ById.get(tx.accountId)
         const imported = await onAddActivity({
           type: 'card_spend',
           date,
@@ -162,6 +164,7 @@ export default function PlaidSync({
           amount: tx.amount,
           notes: tx.description,
           ...(ticket ? { airlineTicketNumber: ticket } : {}),
+          ...(cardLast4 ? { cardLast4 } : {}),
           plaidTxId: tx.id,
           source: 'plaid',
         })

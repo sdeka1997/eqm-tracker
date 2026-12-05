@@ -90,9 +90,9 @@ export function useActivities(uid, year) {
 
   async function applyCorrections(changes, previousBackupId, backupField) {
     const updatedIds = changes.flatMap(({ activity }) => activity ? [activity.id] : [])
-    const creditKeys = changes.flatMap(({ data }) => data.alaskaFlightKey ? [data.alaskaFlightKey] : [])
+    const creditKeys = changes.flatMap(({ data }) => [data.alaskaFlightKey, data.statementMatchKey].filter(Boolean))
     if (new Set(updatedIds).size !== updatedIds.length || new Set(creditKeys).size !== creditKeys.length) {
-      throw new Error('Each flight and Alaska credit can be selected once.')
+      throw new Error('Each transaction and match can be selected once.')
     }
     if (isDemoUid(uid)) {
       for (const { activity, data } of changes) {
@@ -106,10 +106,11 @@ export function useActivities(uid, year) {
     const activityCollection = collection(db, 'users', uid, 'activities')
     const refs = await Promise.all(changes.map(async ({ activity, data }) => {
       if (activity) return doc(activityCollection, activity.id)
-      if (!data.alaskaActivityKey) return doc(activityCollection)
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data.alaskaActivityKey))
+      const key = data.alaskaActivityKey || data.statementMatchKey
+      if (!key) return doc(activityCollection)
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
       const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-      return doc(activityCollection, `alaska_${id}`)
+      return doc(activityCollection, `${data.alaskaActivityKey ? 'alaska' : 'statement'}_${id}`)
     }))
     await runTransaction(db, async transaction => {
       const [user, ...snapshots] = await Promise.all([userRef, ...refs].map(ref => transaction.get(ref)))
@@ -124,10 +125,10 @@ export function useActivities(uid, year) {
           return { id: refs[index].id, created: true, after }
         }
         const fields = activity.type === 'card_spend'
-          ? ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate', 'airlineTicketNumber']
+          ? ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate', 'airlineTicketNumber', 'statementMatchKey', 'statementAccountKey', 'cardLast4']
           : ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus', 'importedFrom', 'manuallyFlown', 'alaskaFlightKey']
         if (!saved || fields.some(field => saved[field] !== activity[field])
-          || (data.statementDuplicate && saved.plannedAs)) {
+          || (activity.type === 'card_spend' && data.excludedFromCardPoints && !data.statementMatchKey && saved.plannedAs)) {
           throw new Error('A transaction changed while you were reviewing. Reload the upload and review again.')
         }
         const before = Object.fromEntries(Object.keys(after).filter(key => saved[key] !== undefined)

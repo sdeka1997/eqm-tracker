@@ -78,7 +78,8 @@ export function matchCardStatement(rows, activities) {
   const matchedByTicket = new Set()
   const matches = rows.map(row => {
     const ticket = alaskaTicketNumber(row.notes)
-    const pool = byAmount.get(Math.round(row.amount * 100)) || []
+    const pool = (byAmount.get(Math.round(row.amount * 100)) || []).filter(({ activity }) =>
+      !activity.statementMatchKey || activity.statementMatchKey === row.statementMatchKey)
     const exactDate = ({ dates }) => dates.includes(row.purchaseDate) || dates.includes(row.date)
     let ticketMatches = ticket ? pool.filter(candidate => candidate.ticket === ticket) : []
     if (ticketMatches.some(exactDate)) ticketMatches = ticketMatches.filter(exactDate)
@@ -100,25 +101,6 @@ export function matchCardStatement(rows, activities) {
     candidates: match.candidates.filter(activity => !matchedByTicket.has(activity.id)),
   })
 
-  // Repeated same-day charges can align by count when every pairing has the
-  // same posting date and eligibility. Keep the individual transactions intact.
-  const groups = new Map()
-  const usage = new Map()
-  for (const match of available) {
-    for (const { id } of match.candidates) usage.set(id, (usage.get(id) || 0) + 1)
-    if (match.ticketMatch || match.candidates.length < 2) continue
-    const key = JSON.stringify(match.candidates.map(({ id }) => id).sort())
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key).push(match)
-  }
-  for (const group of groups.values()) {
-    const { candidates } = group[0]
-    if (group.length !== candidates.length || candidates.some(({ id }) => usage.get(id) !== group.length)) continue
-    if (group.every(({ row }) => candidates.every(activity => activity.date === row.date
-      && !!activity.excludedFromCardPoints === row.excludedFromCardPoints))) {
-      group.forEach(match => { match.alignedGroup = true })
-    }
-  }
   return available
 }
 
@@ -130,4 +112,28 @@ export function statementCorrection(row, activity) {
     purchaseDate: row.purchaseDate,
     excludedFromCardPoints: row.excludedFromCardPoints,
   }
+}
+
+// The occurrence distinguishes identical rows and stays stable when other
+// statement periods are included in the upload.
+export function identifyStatementRows(rows, accountKey = '') {
+  const occurrences = new Map()
+  return rows.map(row => {
+    const signature = JSON.stringify([accountKey, row.purchaseDate, row.date,
+      row.notes.trim().toUpperCase(), Math.round(row.amount * 100)])
+    const occurrence = (occurrences.get(signature) || 0) + 1
+    occurrences.set(signature, occurrence)
+    return { ...row, statementMatchKey: JSON.stringify([signature, occurrence]) }
+  })
+}
+
+export function sameStatementAmount(row, activity) {
+  return Math.round(row.amount * 100) === Math.round(activity.amount * 100)
+}
+
+export function nearbyStatementEntry(row, activity) {
+  return sameStatementAmount(row, activity)
+    && [activity.postedDate, activity.date, activity.purchaseDate].some(date =>
+      [row.date, row.purchaseDate].some(bankDate =>
+        Math.abs(Date.parse(date) - Date.parse(bankDate)) <= 7 * 86400000))
 }
