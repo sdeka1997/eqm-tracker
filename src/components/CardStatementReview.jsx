@@ -115,6 +115,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
       data: { ...row, ...accountFields, type: 'card_spend', postedDate: row.date, source: 'bank_statement' },
     }))
   const changeCount = changes.length + additions.length
+  const transactionEdits = ready.filter(({ row, activity }) => statementCorrection(row, activity)).length
+    + changes.filter(({ data }) => data.excludedFromCardPoints === true && !data.statementMatchKey).length
+    + additions.length
   const updates = new Map(changes.map(({ activity, data }) => [activity.id, data]))
   const before = new Map(getCardMonths(activities, year).map(month => [month.close, month.spendPoints]))
   const after = new Map(getCardMonths([
@@ -217,34 +220,38 @@ export default function CardStatementReview({ activities, year, backup, onApply,
 
   return (
     <div className="space-y-4 text-sm">
-      <ReconciliationUpload
-        label={rows.length ? 'Choose different statements' : 'Choose statements'}
-        description="Bank of America PDFs for one card, or one prepared CSV"
-        busyLabel="Checking statement totals…"
-        reading={reading}
-        disabled={saving}
-        accept=".pdf,.csv,application/pdf,text/csv"
-        multiple
-        onChange={event => {
-          const files = Array.from(event.target.files)
-          event.target.value = ''
-          if (files.length) upload(files)
-        }}
-      />
-      {statements.length > 0 && (
-        <details className="rounded-xl border border-slate-200 px-3 py-2 text-slate-700">
-          <summary className="cursor-pointer font-medium">{statements.length} verified statement{statements.length === 1 ? '' : 's'} · Card ending in {statements[0].accountLast4}</summary>
-          <ul className="mt-2 space-y-1">
-            {statements.map(({ start, end }) => <li key={start}>{start} through {end}</li>)}
-          </ul>
-        </details>
-      )}
+      <div className={rows.length ? 'flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-3' : ''}>
+        {rows.length > 0 && (
+          statements.length > 0 ? (
+            <details className="min-w-0 text-slate-700">
+              <summary className="cursor-pointer py-1 font-medium">{statements.length} verified statement{statements.length === 1 ? '' : 's'} · Card ending in {statements[0].accountLast4}</summary>
+              <ul className="mt-2 space-y-1">
+                {statements.map(({ start, end }) => <li key={start}>{start} through {end}</li>)}
+              </ul>
+            </details>
+          ) : <p className="py-1 font-medium text-slate-700">Statement CSV loaded</p>
+        )}
+        <ReconciliationUpload
+          compact={rows.length > 0}
+          label={rows.length ? 'Change files' : 'Choose statements'}
+          description="Bank of America PDFs for one card, or one prepared CSV"
+          busyLabel="Checking statement totals…"
+          reading={reading}
+          disabled={saving}
+          accept=".pdf,.csv,application/pdf,text/csv"
+          multiple
+          onChange={event => {
+            const files = Array.from(event.target.files)
+            event.target.value = ''
+            if (files.length) upload(files)
+          }}
+        />
+      </div>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {rows.length > 0 && <>
-        <section className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-          <h3 className="font-semibold text-slate-800">Estimated card status points</h3>
-          <p className="mt-1 text-slate-600">Based on the matches and changes selected for Apply.</p>
-          {changedMonths.length ? (
+        {changedMonths.length > 0 && (
+          <section className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <h3 className="font-semibold text-slate-800">Estimated monthly card points after saving</h3>
             <table className="mt-2 w-full text-left tabular-nums">
               <thead><tr className="text-slate-600"><th scope="col">Month</th><th scope="col">Current SP</th><th scope="col">After SP</th></tr></thead>
               <tbody>
@@ -255,10 +262,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
                 </tr>)}
               </tbody>
             </table>
-          ) : <p className="mt-2">No change to monthly totals.</p>}
-        </section>
-
-        <p className="text-slate-600">{review.aligned.toLocaleString()} already aligned from previous reviews.</p>
+          </section>
+        )}
+        {review.aligned > 0 && <p className="text-slate-600">{review.aligned.toLocaleString()} already aligned</p>}
         {[
           { label: 'Ready to apply', entries: ready },
           { label: 'Needs decision', entries: needsDecision },
@@ -267,50 +273,67 @@ export default function CardStatementReview({ activities, year, backup, onApply,
           <details key={label} className="rounded-xl border border-slate-200 px-3 py-2">
             <summary className="cursor-pointer font-medium">{label} ({entries.length})</summary>
             <div className="mt-2 max-h-80 divide-y divide-slate-100 overflow-y-auto">
-              {entries.map(({ key, row, activity, suggested, available }) => (
-                <div key={key} className="space-y-2 py-2">
-                  <p><strong>Statement</strong> · {row.date} · {row.notes} · {money.format(row.amount)}</p>
-                  {activity && (
-                    <p><strong>Tracker</strong> · {describeActivity(activity)} · {
-                      activity.date !== row.date ? `Move posting date to ${row.date}`
-                        : statementCorrection(row, activity) ? 'Update points eligibility' : 'Save match'
-                    }</p>
-                  )}
+              {entries.map(({ key, row, activity, suggested, available }) => {
+                const sameName = activity?.notes === row.notes
+                const trackerDate = activity?.postedDate || activity?.date
+                const correction = activity && statementCorrection(row, activity)
+                const trackerOptions = available.filter(({ id }) => id === activity?.id || !chosenIds.has(id))
+                const trackerPicker = trackerOptions.length > (activity ? 1 : 0) && (
                   <select aria-label={`Tracker match for ${row.notes}, ${money.format(row.amount)}, posted ${row.date}`}
                     className="max-w-full rounded-lg border border-slate-200 p-1" value={activity?.id || ''}
-                    disabled={saving} onChange={event => event.target.value ? choose(key, event.target.value) : defer(key, activity.id)}>
+                    disabled={saving} onChange={event => event.target.value ? choose(key, event.target.value) : defer(key, activity?.id)}>
                     <option value="">{activity ? 'Leave for review' : 'Choose a tracker match'}</option>
-                    {available.filter(({ id }) => id === activity?.id || !chosenIds.has(id)).map(candidate => (
+                    {trackerOptions.map(candidate => (
                       <option key={candidate.id} value={candidate.id}>{describeActivity(candidate)}{rejected[key]?.includes(candidate.id) ? ' · Rejected earlier' : ''}</option>
                     ))}
                   </select>
-                  {activity ? (
-                    <div className="flex flex-wrap gap-3">
-                      <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
-                        onClick={() => defer(key, activity.id)}>Leave for review</button>
-                      <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
-                        onClick={() => reject(key, activity.id)}>Reject match</button>
-                    </div>
-                  ) : suggested.map(candidate => (
-                    <div key={candidate.id} className="space-y-1">
-                      <p><strong>Possible tracker match</strong> · {describeActivity(candidate)}</p>
-                      <div className="flex flex-wrap gap-3">
-                        <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
-                          onClick={() => choose(key, candidate.id)}>Confirm match</button>
-                        <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
-                          onClick={() => reject(key, candidate.id)}>Reject match</button>
+                )
+                return (
+                  <div key={key} className="space-y-2 py-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium text-slate-800">{row.notes}</p>
+                        <p className="text-xs text-slate-600">
+                          {activity && trackerDate !== row.date ? `Posting date ${trackerDate} → ${row.date}` : row.date}
+                          {correction && row.excludedFromCardPoints !== !!activity.excludedFromCardPoints && ' · Update points eligibility'}
+                          {activity && !sameName && ` · Tracker: ${activity.notes || 'Card spend'}`}
+                        </p>
                       </div>
+                      <span className="shrink-0 font-medium tabular-nums">{money.format(row.amount)}</span>
                     </div>
-                  ))}
-                  {label === 'Only on statement' && !row.excludedFromCardPoints && (
-                    <label className="flex items-start gap-2">
-                      <input type="checkbox" className="mt-1" disabled={saving} checked={!!selectedAdditions[key]}
-                        onChange={event => setSelectedAdditions(current => ({ ...current, [key]: event.target.checked }))} />
-                      Add to tracker
-                    </label>
-                  )}
-                </div>
-              ))}
+                    {activity && <details className="text-xs text-slate-600">
+                      <summary className="cursor-pointer text-alaska-blue">Edit match</summary>
+                      <p className="mt-2">Tracker · {describeActivity(activity)}</p>
+                      {trackerPicker && <div className="mt-2">{trackerPicker}</div>}
+                      <div className="mt-2 flex flex-wrap gap-3">
+                        <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
+                          onClick={() => defer(key, activity.id)}>Leave for review</button>
+                        <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
+                          onClick={() => reject(key, activity.id)}>Reject match</button>
+                      </div>
+                    </details>}
+                    {!activity && trackerPicker}
+                    {!activity && suggested.map(candidate => (
+                      <div key={candidate.id} className="space-y-1">
+                        <p><strong>Possible tracker match</strong> · {describeActivity(candidate)}</p>
+                        <div className="flex flex-wrap gap-3">
+                          <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
+                            onClick={() => choose(key, candidate.id)}>Confirm match</button>
+                          <button type="button" className="text-alaska-blue hover:underline" disabled={saving}
+                            onClick={() => reject(key, candidate.id)}>Reject match</button>
+                        </div>
+                      </div>
+                    ))}
+                    {label === 'Only on statement' && !row.excludedFromCardPoints && (
+                      <label className="flex items-start gap-2">
+                        <input type="checkbox" className="mt-1" disabled={saving} checked={!!selectedAdditions[key]}
+                          onChange={event => setSelectedAdditions(current => ({ ...current, [key]: event.target.checked }))} />
+                        Add to tracker
+                      </label>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           </details>
         ))}
@@ -340,11 +363,19 @@ export default function CardStatementReview({ activities, year, backup, onApply,
             </div>
           </details>
         )}
-        {changeCount > 0 && <p className="text-slate-600">Apply saves the selected matches and changes, and creates a backup. Each new cleanup replaces the previous backup.</p>}
-        <button type="button" disabled={!changeCount || saving || backup === undefined} onClick={apply}
-          className="rounded-xl bg-alaska-blue px-4 py-2 text-white disabled:opacity-40">
-          {saving ? 'Applying…' : `Apply ${changeCount} changes`}
-        </button>
+        {changeCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
+            <div className="text-xs text-slate-600">
+              <p>{transactionEdits ? `${transactionEdits} transaction ${transactionEdits === 1 ? 'edit' : 'edits'}` : 'Match links only'}
+                {changedMonths.length === 0 && ' · No change to monthly points'}</p>
+              <p>Saving replaces the last review backup.</p>
+            </div>
+            <button type="button" disabled={saving || backup === undefined} onClick={apply}
+              className="rounded-xl bg-alaska-blue px-4 py-2 font-semibold text-white disabled:opacity-40">
+              {saving ? 'Saving…' : ready.length ? `Save ${ready.length} ${ready.length === 1 ? 'match' : 'matches'}${transactionEdits ? ' and apply edits' : ''}` : `Apply ${transactionEdits} ${transactionEdits === 1 ? 'edit' : 'edits'}`}
+            </button>
+          </div>
+        )}
       </>}
       {backup && (
         <details className="border-t border-slate-200 pt-3 text-sm text-slate-600">
