@@ -83,14 +83,41 @@ export default function CardStatementReview({ activities, year, onApply, onClose
       </label>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {rows.length > 0 && <>
-        <p>{aligned.toLocaleString()} already aligned · {matches.filter(({ row, candidates }) => !row.excludedFromCardPoints && !candidates.length).length.toLocaleString()} bank entries with no suggested tracker match</p>
-        <p className="text-slate-600">Confirm posting dates and spending eligibility below. Review repeated charges against the statement before marking a duplicate.</p>
-        <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto border border-slate-200 rounded-xl px-3">
-          {review.filter(({ row, candidates }) => !row.excludedFromCardPoints || candidates.length).map(({ index, row, candidates, activity, extra }) => (
+        <section className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <h3 className="font-semibold text-slate-800">Estimated card status points</h3>
+          <p className="mt-1 text-slate-600">Your tracker now vs. after the proposed corrections.</p>
+          {changedMonths.length ? (
+            <table className="mt-2 w-full text-left tabular-nums">
+              <thead><tr className="text-slate-600"><th scope="col">Month</th><th scope="col">Current SP</th><th scope="col">After SP</th></tr></thead>
+              <tbody>
+                {changedMonths.sort().map(date => <tr key={date} className="border-t border-slate-200">
+                  <th scope="row" className="py-1 font-normal">{date.slice(0, 7)}</th>
+                  <td>{(before.get(date) || 0).toLocaleString()}</td>
+                  <td>{(after.get(date) || 0).toLocaleString()}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          ) : <p className="mt-2">No change to monthly totals.</p>}
+        </section>
+
+        <p className="text-slate-600">{aligned.toLocaleString()} transactions already aligned. Posting-date edits within the same month generally leave that month’s points unchanged. A change to the balance carried forward can affect later months.</p>
+        {[
+          { label: 'Proposed corrections', items: review.filter(item => item.activity && statementCorrection(item.row, item.activity) && item.candidates.length === 1) },
+          { label: 'Matches to review', items: review.filter(item => item.candidates.length && (item.candidates.length !== 1 || !item.activity)) },
+          { label: 'Bank transactions without a suggested tracker match', items: review.filter(item => !item.candidates.length && !item.row.excludedFromCardPoints) },
+        ].filter(group => group.items.length > 0).map(({ label, items }) => (
+          <details key={label} className="rounded-xl border border-slate-200 px-3 py-2">
+            <summary className="cursor-pointer font-medium">{label} ({items.length})</summary>
+            {label === 'Matches to review' && <p className="mt-2 text-slate-600">Choose a tracker match when you recognize the charge. Leave uncertain matches for review.</p>}
+            <div className="mt-2 max-h-80 divide-y divide-slate-100 overflow-y-auto">
+              {items.map(({ index, row, candidates, activity, extra }) => (
             <div key={index} className="py-2 space-y-1">
               <p className="font-medium">{row.notes} · {money.format(row.amount)}</p>
-              <p className="text-slate-600">Bank posted {row.date}{row.excludedFromCardPoints ? ' · Excluded from SP' : ''}</p>
-              {candidates.length === 0 ? <p className="text-amber-700">No suggested tracker match</p> : (
+              <p className="text-slate-600">
+                {activity && activity.date !== row.date ? `Posting date: ${activity.date} → ${row.date}` : `Bank posted ${row.date}`}
+                {row.excludedFromCardPoints && ' · Excluded from SP'}
+              </p>
+              {candidates.length > 0 && (
                 <select
                   aria-label={`Tracker match for ${row.notes}, posted ${row.date}`}
                   className="max-w-full border border-slate-200 rounded-lg p-1"
@@ -113,8 +140,10 @@ export default function CardStatementReview({ activities, year, onApply, onClose
                 <span>Exclude duplicate · {candidate.date} · {candidate.notes}{candidate.plannedAs ? ' · Linked to a projection' : ''}</span>
               </label>)}
             </div>
-          ))}
-        </div>
+              ))}
+            </div>
+          </details>
+        ))}
         {!!unmatchedTracker.length && (
           <details className="text-slate-700">
             <summary className="cursor-pointer">{unmatchedTracker.length} tracker transactions with no suggested bank match</summary>
@@ -123,11 +152,7 @@ export default function CardStatementReview({ activities, year, onApply, onClose
             </ul>
           </details>
         )}
-        {changedMonths.length > 0 && (
-          <ul className="space-y-1 text-slate-700" aria-label="Estimated status points after corrections">
-            {changedMonths.sort().map(date => <li key={date}>{date.slice(0, 7)} · {before.get(date) || 0} → {after.get(date) || 0} SP</li>)}
-          </ul>
-        )}
+        {changes.length > 0 && <p className="text-slate-600">Apply saves the proposed corrections to your account. Unresolved transactions stay as they are.</p>}
         <button type="button" disabled={!changes.length || saving} onClick={apply}
           className="rounded-xl bg-alaska-blue px-4 py-2 text-white disabled:opacity-40">
           {saving ? 'Applying…' : `Apply ${changes.length} changes`}
