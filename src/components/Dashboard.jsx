@@ -1,3 +1,4 @@
+import ThemeSelect from './ThemeSelect'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
@@ -223,16 +224,17 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   return (
     <div className="min-h-screen bg-slate-100">
       {/* Header */}
-      <header className="bg-alaska-navy text-white">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="text-xl">✈️</span>
-            <div>
+      <header className="tracker-header bg-alaska-navy text-white">
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 py-4 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="hidden text-xl sm:inline">✈️</span>
+            <div className="min-w-0">
               <h1 className="font-bold text-lg leading-tight">Atmos Tracker</h1>
-              <p className="text-xs text-blue-200 leading-tight">Alaska Airlines Status Points</p>
+              <p className="hidden text-xs text-blue-200 leading-tight sm:block">Alaska Airlines Status Points</p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+            <ThemeSelect />
             <select
               value={year}
               onChange={e => setYear(parseInt(e.target.value))}

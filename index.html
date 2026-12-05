@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Resolve appearance before the first paint.
+      let appearance;
+      try { appearance = localStorage.getItem('atmos_theme'); } catch {}
+      document.documentElement.dataset.theme = appearance === 'light' || appearance === 'dark'
+        ? appearance
+        : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    </script>
     <title>Atmos Tracker</title>
   </head>
   <body>
