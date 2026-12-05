@@ -1,3 +1,4 @@
+import { plaidSyncStart } from '../utils/plaidSync'
 import { useState, useEffect, useCallback } from 'react'
 import Spinner from './Spinner'
 import { usePlaidLink } from 'react-plaid-link'
@@ -36,7 +37,7 @@ function isCardFee(tx) {
 }
 
 export default function PlaidSync({
-  uid, existingPlaidIds, latestCardDate, cardCharges, statementBackup, onAddActivity, onCancel,
+  uid, existingPlaidIds, cardCharges, statementBackup, onAddActivity, onCancel,
 }) {
   const [connected, setConnected] = useState(null) // null = loading
   const [institution, setInstitution] = useState('')
@@ -49,21 +50,12 @@ export default function PlaidSync({
   const [saving, setSaving] = useState(false)
   const [linkToken, setLinkToken] = useState(null)
 
-  // Revisit the latest sync day so late arrivals and partially saved syncs
-  // can be picked up. The user can set an earlier date to backfill.
-  const [cutoff, setCutoff] = useState(latestCardDate || '')
+  const [customStart, setCustomStart] = useState(null)
+  const cutoff = customStart ?? plaidSyncStart(cardCharges, selectedAccountIds)
   const [batch, setBatch] = useState(null)
   const [choices, setChoices] = useState({})
   const selectedIds = new Set(Object.values(choices).filter(Boolean))
   const overlaps = batch?.entries.filter(({ candidates }) => candidates.length) || []
-  const [cutoffEdited, setCutoffEdited] = useState(false)
-
-  // Activities stream in after mount, so adopt the real newest date when it
-  // arrives rather than latching whatever was known at first render.
-  useEffect(() => {
-    if (!cutoffEdited && latestCardDate) setCutoff(latestCardDate)
-  }, [latestCardDate, cutoffEdited])
-
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'users', uid), (snap) => {
       const plaid = snap.data()?.plaid
@@ -108,15 +100,14 @@ export default function PlaidSync({
   async function handleFetchAccounts() {
     setSyncing(true)
     try {
-      const backupId = statementBackup?.id ?? null
-      const { data } = await getTransactions({ startDate: cutoff || undefined })
+      const { data } = await getTransactions({ accountsOnly: true })
       const fetched = data.accounts || []
       if (fetched.length === 0) { setAccounts([]); return }
       if (fetched.length === 1) {
         await selectAccount({ accountIds: [fetched[0].id], accountNames: [fetched[0].name] })
       } else {
         setAccounts(fetched)
-        setPickerSelection(new Set(fetched.map(a => a.id)))
+        setPickerSelection(new Set(fetched.filter(a => selectedAccountIds.includes(a.id)).map(a => a.id)))
       }
     } catch (err) {
       setStatus({ error: err.message })
@@ -128,20 +119,38 @@ export default function PlaidSync({
   async function handleConfirmAccounts() {
     const chosen = accounts.filter(a => pickerSelection.has(a.id))
     if (chosen.length === 0) return
-    await selectAccount({
-      accountIds: chosen.map(a => a.id),
-      accountNames: chosen.map(a => a.name),
-    })
-    setAccounts(null)
+    setSaving(true)
+    try {
+      await selectAccount({
+        accountIds: chosen.map(a => a.id),
+        accountNames: chosen.map(a => a.name),
+      })
+      setSelectedAccountIds(chosen.map(a => a.id))
+      setAccounts(null)
+      setCustomStart(null)
+      setStatus(null)
+    } catch (error) {
+      setStatus({ error: error.message })
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function handleSync() {
     setSyncing(true)
     setStatus(null)
     try {
-      // Include the cutoff day so a partial sync can safely retry its last day.
       const backupId = statementBackup?.id ?? null
       const { data } = await getTransactions({ startDate: cutoff || undefined })
+      const fetchedAccounts = data.accounts || []
+      const returnedIds = new Set(fetchedAccounts.map(account => account.id))
+      if (data.needsAccountSelection || !selectedAccountIds.length || selectedAccountIds.some(id => !returnedIds.has(id))
+        || (data.transactions || []).some(tx => !selectedAccountIds.includes(tx.accountId))) {
+        setAccounts(fetchedAccounts)
+        setPickerSelection(new Set(selectedAccountIds.filter(id => returnedIds.has(id))))
+        setStatus({ info: 'Choose which cards to sync, then run sync again.' })
+        return
+      }
       const transactions = data.transactions || []
       const cardLast4ById = new Map((data.accounts || []).map(account => [account.id, account.last4]))
       const entries = []
@@ -163,6 +172,7 @@ export default function PlaidSync({
           ...(ticket ? { airlineTicketNumber: ticket } : {}),
           ...(cardLast4 ? { cardLast4 } : {}),
           plaidTxId: tx.id,
+          plaidAccountId: tx.accountId,
           source: 'plaid',
         }
         entries.push({ activity, candidates: plaidStatementCandidates(activity, cardCharges) })
@@ -262,11 +272,11 @@ export default function PlaidSync({
         <input
           type="date"
           value={cutoff}
-          onChange={e => { setCutoff(e.target.value); setCutoffEdited(true) }}
+          onChange={event => setCustomStart(event.target.value)}
           className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-alaska-blue"
         />
         <p className="mt-1.5 text-slate-400">
-          The start date is included. Previously imported Plaid transactions are skipped.
+          The default looks back 14 days from each card’s most recent Plaid import when available. Choose an earlier date to backfill.
         </p>
       </div>
 
@@ -299,7 +309,7 @@ export default function PlaidSync({
                 {a.last4 && <span className="text-xs text-slate-400">···{a.last4}</span>}
               </label>
             ))}
-            <button onClick={handleConfirmAccounts} className="w-full bg-alaska-teal text-white py-2.5 rounded-xl text-sm font-semibold">
+            <button onClick={handleConfirmAccounts} disabled={saving || !pickerSelection.size} className="w-full bg-alaska-teal text-white py-2.5 rounded-xl text-sm font-semibold">
               Use selected
             </button>
           </div>
@@ -338,7 +348,7 @@ export default function PlaidSync({
           <button type="button" disabled={syncing} onClick={() => setBatch(null)} className="text-sm text-alaska-blue">Discard sync review</button>
         </section>
       ) : (
-        <button onClick={handleSync} disabled={syncing || statementBackup === undefined}
+        <button onClick={handleSync} disabled={syncing || statementBackup === undefined || !selectedAccountIds.length || !!accounts}
           className="w-full rounded-xl bg-alaska-blue py-3 text-sm font-semibold text-white disabled:opacity-40">
           {syncing ? 'Syncing…' : 'Sync Transactions'}
         </button>

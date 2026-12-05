@@ -3,7 +3,7 @@ import {
   collection, addDoc, updateDoc, doc, onSnapshot,
   serverTimestamp, runTransaction, deleteField, getDocsFromServer, getDocFromServer, query, where,
 } from 'firebase/firestore'
-import { plaidStatementCandidates } from '../utils/cardStatement'
+import { hasUnreviewedPlaidOverlap, plaidStatementCandidates } from '../utils/cardStatement'
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
 import { getCardMonths, getStatusBreakdown, getToday } from '../utils/calculations'
@@ -140,9 +140,7 @@ export function useActivities(uid, year) {
     if (cardAdditions.length) {
       const snapshot = await getDocsFromServer(query(activityCollection, where('source', '==', 'plaid')))
       const plaidRows = snapshot.docs.map(record => ({ ...record.data(), id: record.id }))
-        .filter(row => row.type === 'card_spend' && !row.statementMatchKey)
-      if (cardAdditions.some(({ data, rejectedPlaidIds = [] }) => plaidRows.some(row =>
-        !rejectedPlaidIds.includes(row.id) && plaidStatementCandidates(row, [data]).length))) {
+      if (hasUnreviewedPlaidOverlap(changes, plaidRows)) {
         throw new Error('A proposed addition overlaps a Plaid charge. Reload the statement and review the match.')
       }
     }

@@ -119,13 +119,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
   const cardCharges = allActivities.filter(a => a.type === 'card_spend')
   const allPlaidIds = new Set(cardCharges.map(a => a.plaidTxId).filter(Boolean))
-  const latestImportedCard = cardCharges.find(a => a.date && a.source !== 'bank_statement')
-  // Revisit the latest Plaid day for safe retries. Older imports may lack
-  // Plaid IDs, so begin after their last day.
-  const plaidStartDate = !latestImportedCard ? '' : latestImportedCard.plaidTxId
-    ? latestImportedCard.date
-    : new Date(Date.parse(latestImportedCard.date) + 86400000).toISOString().slice(0, 10)
-
   // Track all imported Flighty IDs across all years for deduplication
   const [allFlightyIds, setAllFlightyIds] = useState(new Set())
   useEffect(() => {
@@ -605,7 +598,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 <PlaidSync
                   uid={user.uid}
                   existingPlaidIds={allPlaidIds}
-                  latestCardDate={plaidStartDate}
                   cardCharges={cardCharges}
                   statementBackup={statementBackup}
                   onAddActivity={importPlaidActivity}

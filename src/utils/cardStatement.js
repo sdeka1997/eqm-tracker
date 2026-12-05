@@ -154,3 +154,12 @@ export function plaidStatementCandidates(transaction, activities) {
     return (!ticket || !statementTicket || ticket === statementTicket) && nearbyStatementEntry(transaction, activity)
   })
 }
+
+export function hasUnreviewedPlaidOverlap(changes, activities) {
+  const stagedMatches = new Set(changes.filter(({ activity, data }) => activity && data.statementMatchKey)
+    .map(({ activity }) => activity.id))
+  const available = activities.filter(activity => activity.type === 'card_spend'
+    && !activity.statementMatchKey && !stagedMatches.has(activity.id))
+  return changes.some(({ activity, data, rejectedPlaidIds = [] }) => !activity && available.some(row =>
+    !rejectedPlaidIds.includes(row.id) && plaidStatementCandidates(row, [data]).length))
+}
