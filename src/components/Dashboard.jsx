@@ -523,8 +523,14 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {modal && modal !== 'setup' && (
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
           <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <h2 className="font-semibold text-slate-800">
+            <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
+              {['reconciliation', 'card-review'].includes(modal) && (
+                <button type="button" aria-label="Back to reconciliation" onClick={() => setModal('reconcile')}
+                  className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xl text-slate-600 hover:bg-slate-50">
+                  <span aria-hidden="true">←</span>
+                </button>
+              )}
+              <h2 className="flex-1 font-semibold text-slate-800">
                 {modal === 'flight'     && '✈️ Add Flight'}
                 {modal === 'card'       && '💳 Card Spend'}
                 {modal === 'plaid'      && '💳 Sync Atmos Card'}
@@ -534,7 +540,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'reconciliation' && 'Reconcile with Alaska'}
                 {modal === 'card-review' && 'Review bank statement'}
               </h2>
-              <button onClick={() => setModal(null)} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
+              <button type="button" aria-label="Close dialog" onClick={() => setModal(null)}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-500 hover:bg-slate-50">×</button>
             </div>
             <div className="p-5">
               {modal === 'reconcile' && (
@@ -552,12 +559,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     </button>
                   )}
                 </div>
-              )}
-              {['reconciliation', 'card-review'].includes(modal) && (
-                <button type="button" onClick={() => setModal('reconcile')}
-                  className="mb-4 text-sm font-medium text-alaska-blue hover:underline">
-                  Back to reconciliation
-                </button>
               )}
               {modal === 'reconciliation' && (
                 <AlaskaReconciliation activities={allActivities} year={year} demo={demo} backup={demo ? null : alaskaBackup}

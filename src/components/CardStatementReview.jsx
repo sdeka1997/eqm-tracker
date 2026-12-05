@@ -1,3 +1,4 @@
+import ReconciliationUpload from './ReconciliationUpload'
 import { useMemo, useState } from 'react'
 import { identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, sameStatementAmount, statementCorrection } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
@@ -216,29 +217,20 @@ export default function CardStatementReview({ activities, year, backup, onApply,
 
   return (
     <div className="space-y-4 text-sm">
-      {backup && (
-        <section className="rounded-xl border border-slate-200 p-3 space-y-2">
-          <p>Backup available for the last cleanup · {backup.entries.length.toLocaleString()} transactions</p>
-          {confirmRestoreId === backup.id ? (
-            <div className="space-y-2">
-              <p>Restore the fields changed by the last cleanup?</p>
-              <div className="flex flex-wrap gap-3">
-                <button type="button" disabled={saving} onClick={restore} className="font-semibold text-alaska-blue hover:underline disabled:opacity-40">Confirm restore</button>
-                <button type="button" disabled={saving} onClick={() => setConfirmRestoreId(null)} className="text-slate-600 hover:underline">Cancel</button>
-              </div>
-            </div>
-          ) : (
-            <button type="button" disabled={saving} onClick={() => setConfirmRestoreId(backup.id)} className="font-semibold text-alaska-blue hover:underline">Restore last statement review</button>
-          )}
-        </section>
-      )}
-      <label className="block space-y-2 text-slate-700">
-        <span className="block font-medium">Bank of America statements</span>
-        <input type="file" accept=".pdf,.csv,application/pdf,text/csv" multiple disabled={reading || saving}
-          onChange={event => upload(Array.from(event.target.files))} />
-      </label>
-      <p className="text-xs text-slate-600">Upload one or more PDFs for the same card, or one prepared CSV.</p>
-      {reading && <p role="status" className="text-slate-600">Checking statement totals…</p>}
+      <ReconciliationUpload
+        label={rows.length ? 'Choose different statements' : 'Choose statements'}
+        description="Bank of America PDFs for one card, or one prepared CSV"
+        busyLabel="Checking statement totals…"
+        reading={reading}
+        disabled={saving}
+        accept=".pdf,.csv,application/pdf,text/csv"
+        multiple
+        onChange={event => {
+          const files = Array.from(event.target.files)
+          event.target.value = ''
+          if (files.length) upload(files)
+        }}
+      />
       {statements.length > 0 && (
         <details className="rounded-xl border border-slate-200 px-3 py-2 text-slate-700">
           <summary className="cursor-pointer font-medium">{statements.length} verified statement{statements.length === 1 ? '' : 's'} · Card ending in {statements[0].accountLast4}</summary>
@@ -354,6 +346,24 @@ export default function CardStatementReview({ activities, year, backup, onApply,
           {saving ? 'Applying…' : `Apply ${changeCount} changes`}
         </button>
       </>}
+      {backup && (
+        <details className="border-t border-slate-200 pt-3 text-sm text-slate-600">
+          <summary className="cursor-pointer">Last review backup · {backup.entries.length.toLocaleString()} transactions</summary>
+          <div className="mt-2">
+            {confirmRestoreId === backup.id ? (
+              <div className="space-y-2">
+                <p>Restore the fields changed by the last cleanup?</p>
+                <div className="flex flex-wrap gap-3">
+                  <button type="button" disabled={saving} onClick={restore} className="font-semibold text-alaska-blue hover:underline disabled:opacity-40">Confirm restore</button>
+                  <button type="button" disabled={saving} onClick={() => setConfirmRestoreId(null)} className="text-slate-600 hover:underline">Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" disabled={saving} onClick={() => setConfirmRestoreId(backup.id)} className="font-semibold text-alaska-blue hover:underline">Restore last statement review</button>
+            )}
+          </div>
+        </details>
+      )}
     </div>
   )
 }
