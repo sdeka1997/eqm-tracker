@@ -15,15 +15,21 @@ function PointComparison({ alaska, tracker }) {
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
-export default function AlaskaReconciliation({ activities, year }) {
+export default function AlaskaReconciliation({ activities, year, backup, onApply, onRestore }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(false)
+  const [selected, setSelected] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [restoreId, setRestoreId] = useState(null)
   async function readFile(event) {
     const file = event.target.files[0]
     if (!file) return
     event.target.value = ''
     setReport(null)
+    setSelected({})
+    setNotice('')
     setError('')
     setReading(true)
     try {
@@ -46,15 +52,47 @@ export default function AlaskaReconciliation({ activities, year }) {
   } : null
   const comparison = scopedReport ? compareAlaskaActivity(scopedReport, activities) : null
 
+  const selectedRows = comparison?.rows.filter(row => row.change && selected[row.id]) || []
+  const difference = selectedRows.reduce((total, row) => total + row.points - (row.trackerPoints ?? 0), 0)
+
+  async function save(restore = false) {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      if (restore) await onRestore(restoreId)
+      else await onApply(selectedRows.map(row => row.change), backup?.id ?? null)
+      setSelected({})
+      setRestoreId(null)
+      setNotice(restore ? 'Last Alaska CSV changes restored.' : 'Selected changes saved with a backup.')
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <label className="block space-y-2 text-sm text-slate-700">
         <span className="block">Upload your Alaska Points Activity CSV</span>
-        <input type="file" accept=".csv,text/csv" onChange={readFile} disabled={reading}
+        <input type="file" accept=".csv,text/csv" onChange={readFile} disabled={reading || saving}
           className="block w-full text-xs file:mr-3 file:rounded-full file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-semibold file:text-slate-700" />
       </label>
       <p className="text-xs text-slate-500">The file is read in this browser. The comparison uses the dates present in your export.</p>
       {reading && <p role="status" className="text-sm text-slate-500">Reading activity…</p>}
+      {backup && onApply && (
+        <div className="rounded-xl border border-slate-200 p-3 text-sm">
+          {restoreId === backup.id ? (
+            <div className="space-y-2">
+              <p>Restore the {backup.entries.length} changes from the last Alaska CSV update?</p>
+              <button type="button" disabled={saving} onClick={() => save(true)} className="mr-3 font-semibold text-alaska-blue hover:underline">Confirm restore</button>
+              <button type="button" disabled={saving} onClick={() => setRestoreId(null)} className="text-slate-600 hover:underline">Cancel</button>
+            </div>
+          ) : <button type="button" disabled={saving} onClick={() => setRestoreId(backup.id)} className="font-semibold text-alaska-blue hover:underline">Restore last Alaska CSV update</button>}
+        </div>
+      )}
+      {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {report && !scopedReport && <p className="text-sm text-slate-600">This file has no activity in {year}. Change the dashboard year to compare a different year.</p>}
       {comparison && (
@@ -85,6 +123,32 @@ export default function AlaskaReconciliation({ activities, year }) {
               </p>
             )}
           </div>
+          {onApply && comparison.rows.some(row => row.change) && (
+            <section className="rounded-xl border border-slate-200 p-3 text-sm">
+              <h3 className="font-semibold text-slate-800">Apply Alaska credits</h3>
+              <p className="mt-1 text-slate-600">Select the flight corrections and missing partner credits you recognize. Each update saves a backup and replaces the previous Alaska CSV backup.</p>
+              <ul className="mt-2 divide-y divide-slate-100">
+                {comparison.rows.filter(row => row.change).map(row => (
+                  <li key={row.id} className="py-2">
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" className="mt-1" checked={!!selected[row.id]} disabled={saving}
+                        onChange={event => setSelected(current => ({ ...current, [row.id]: event.target.checked }))} />
+                      <span>
+                        <span className="block font-medium">{row.date} · {row.label}</span>
+                        <span className="text-xs text-slate-600">{row.kind === 'flight'
+                          ? `Flight SP: ${row.trackerPoints.toLocaleString()} → ${row.points.toLocaleString()}`
+                          : `Add ${row.points.toLocaleString()} miscellaneous SP`}</span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <button type="button" disabled={saving || !selectedRows.length || backup === undefined} onClick={() => save()}
+                className="rounded-xl bg-alaska-blue px-4 py-2 text-white disabled:opacity-40">
+                {saving ? 'Saving…' : `Apply ${selectedRows.length} changes · ${difference >= 0 ? '+' : ''}${difference.toLocaleString()} SP`}
+              </button>
+            </section>
+          )}
           {comparison.cardRows.length > 0 && (
             <section aria-label="Card spend comparison">
               <h3 className="text-sm font-semibold text-slate-800">Card spend comparison</h3>
@@ -103,7 +167,7 @@ export default function AlaskaReconciliation({ activities, year }) {
                         <ul className="mt-1 divide-y divide-slate-100">
                           {row.cardMonth.items.map(charge => (
                             <li key={charge.id} className="flex justify-between gap-3 py-1.5">
-                              <span className="min-w-0 break-words">{charge.date} · {charge.notes || 'Card transaction'}</span>
+                              <span className="min-w-0 break-words">{charge.date} · {charge.notes || 'Card transaction'}{charge.excludedFromCardPoints && ' · Excluded from SP'}</span>
                               <span className="shrink-0 tabular-nums">{currency.format(charge.amount || 0)}</span>
                             </li>
                           ))}

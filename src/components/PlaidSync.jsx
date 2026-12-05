@@ -25,7 +25,13 @@ const PAYMENT_PATTERNS = [
 
 function isPayment(tx) {
   if (PAYMENT_CATEGORIES.has(tx.category)) return true
-  return PAYMENT_PATTERNS.some(re => re.test(tx.description || ''))
+  return PAYMENT_PATTERNS.some(re => re.test(tx.description || '') || re.test(tx.originalDescription || ''))
+}
+
+function isCardFee(tx) {
+  return ['BANK_FEES_INTEREST_CHARGE', 'BANK_FEES_FOREIGN_TRANSACTION_FEES', 'BANK_FEES_LATE_PAYMENT', 'BANK_FEES_OVERDRAFT_FEES', 'BANK_FEES_INSUFFICIENT_FUNDS'].includes(tx.categoryDetail)
+    || [tx.description, tx.originalDescription].some(description =>
+      /^(?:annual (?:membership )?fee|interest charged on\b.*|late (?:payment )?fee)$/i.test(description?.trim() || ''))
 }
 
 export default function PlaidSync({
@@ -131,7 +137,7 @@ export default function PlaidSync({
     try {
       // Start the day after the cutoff so the last imported day is not re-added.
       const start = cutoff
-        ? new Date(new Date(`${cutoff}T00:00:00`).getTime() + 86400000).toISOString().slice(0, 10)
+        ? new Date(Date.parse(cutoff) + 86400000).toISOString().slice(0, 10)
         : undefined
       const { data } = await getTransactions({ startDate: start })
       const transactions = data.transactions || []
@@ -144,17 +150,20 @@ export default function PlaidSync({
         if (tx.status === 'pending')          { skips.pending++;  continue }
         if (existingPlaidIds?.has(tx.id))     { skips.imported++; continue }
 
-        await onAddActivity({
+        const date = tx.postedDate || tx.date
+        const imported = await onAddActivity({
           type: 'card_spend',
-          date: tx.date,
+          date,
+          postedDate: date,
+          purchaseDate: tx.purchaseDate || null,
+          excludedFromCardPoints: isCardFee(tx),
           amount: tx.amount,
           notes: tx.description,
           plaidTxId: tx.id,
           source: 'plaid',
-          // Preserve the posting year on the record. Totals group by posting month.
-          year: parseInt(tx.date.slice(0, 4)),
         })
-        added++
+        if (imported) added++
+        else skips.imported++
       }
 
       if (added > 0) {

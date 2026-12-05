@@ -12,6 +12,7 @@ const cardMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZo
 function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const isBonus = activity.type === 'anniversary_bonus'
   const [date, setDate] = useState(activity.date || '')
+  const [excluded, setExcluded] = useState(!!activity.excludedFromCardPoints)
   useEscapeClose(onClose)
 
   return (
@@ -31,6 +32,10 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
               autoFocus
             />
           </div>
+          {!isBonus && <label className="flex items-center gap-2 text-sm text-slate-600">
+            <input type="checkbox" checked={excluded} onChange={event => setExcluded(event.target.checked)} />
+            Exclude from status points
+          </label>}
           {activity.plannedAs && (
             <div className="flex items-center justify-between gap-3 text-xs bg-green-50 rounded-lg px-3 py-2">
               <span className="text-green-700 min-w-0">
@@ -46,7 +51,7 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
             </p>
           )}
         </div>
-        <ModalFooter onDelete={onDelete} onCancel={onClose} onSave={() => onSave(date)} saveDisabled={!date} />
+        <ModalFooter onDelete={onDelete} onCancel={onClose} onSave={() => onSave(date, excluded)} saveDisabled={!date} />
     </Modal>
   )
 }
@@ -110,7 +115,7 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
   )
 }
 
-export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected }) {
+export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected, onReview }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
@@ -124,10 +129,17 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
   ) : months
   const hasCardItems = visibleMonths.length > 0
 
-  async function handleSaveDate(newDate) {
-    if (newDate && newDate !== editingActivity.date) {
-      await onUpdate(editingActivity.id, { date: newDate })
+  async function handleSaveDate(newDate, excluded) {
+    const data = {}
+    if (newDate !== editingActivity.date) {
+      data.date = newDate
+      if (editingActivity.type === 'card_spend') data.postedDate = newDate
     }
+    if (editingActivity.type === 'card_spend' && excluded !== !!editingActivity.excludedFromCardPoints) {
+      data.excludedFromCardPoints = excluded
+      if (!excluded && editingActivity.statementDuplicate) data.statementDuplicate = false
+    }
+    if (Object.keys(data).length) await onUpdate(editingActivity.id, data)
     setEditingActivity(null)
   }
 
@@ -138,6 +150,7 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="font-semibold text-slate-800">Card Spend</h2>
+              {onReview && <button onClick={onReview} className="text-xs text-alaska-blue hover:underline font-medium">Review statement</button>}
               <button onClick={onAddManual} className="text-xs text-alaska-blue hover:underline font-medium">+ Add</button>
             </div>
             {onSync && (hasCardItems || cardConnected) && (
@@ -233,6 +246,7 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
                           </div>
                           <div className="text-xs text-slate-400">
                             {a.date}
+                            {a.excludedFromCardPoints && <span> · {a.statementDuplicate ? 'Duplicate · Excluded from SP' : 'Excluded from SP'}</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to ${a.plannedAs.notes || 'projected spend'}`}>✓</span>}
                           </div>
                         </div>

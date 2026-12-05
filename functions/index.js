@@ -109,6 +109,10 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
       allTransactions.push({
         id: tx.transaction_id,
         date: tx.date,
+        postedDate: tx.pending ? null : tx.date,
+        purchaseDate: tx.authorized_date || null,
+        originalDescription: tx.original_description || tx.name || '',
+        categoryDetail: tx.personal_finance_category?.detailed || null,
         description: tx.merchant_name || tx.name || '',
         // Plaid: positive means money out, so a card purchase is positive and a
         // refund negative, matching how existing card_spend rows are stored.

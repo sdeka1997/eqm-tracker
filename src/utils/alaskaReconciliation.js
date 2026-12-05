@@ -1,39 +1,9 @@
+import { readRecords } from './csv.js'
 import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardMonths } from './calculations.js'
 
 const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
 const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
 const activityStatuses = new Set(['credited', 'redeemed', 'redeposited'])
-
-function readRecords(text) {
-  const records = []
-  let row = []
-  let field = ''
-  let quoted = false
-  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') + '\n'
-  for (let i = 0; i < source.length; i++) {
-    const char = source[i]
-    if (quoted) {
-      if (char === '"' && source[i + 1] === '"') {
-        field += '"'
-        i++
-      } else if (char === '"') quoted = false
-      else field += char
-    } else if (char === '"' && !field) {
-      quoted = true
-    } else if (char === ',' || char === '\n') {
-      row.push(field.trim())
-      field = ''
-      if (char === '\n') {
-        if (row.some(Boolean)) records.push(row)
-        row = []
-      }
-    } else {
-      field += char
-    }
-  }
-  if (quoted) throw new Error('The CSV contains an unclosed quoted field.')
-  return records
-}
 
 function parseDate(value) {
   const parts = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value)
@@ -100,6 +70,10 @@ export function parseAlaskaActivity(text) {
     (row.status.toLowerCase() === 'credited' && (row.key || row.kind === 'card' || row.kind === 'bonus'))) }
 }
 
+function miscKey(date, label, points) {
+  return JSON.stringify([date, label.trim().replace(/\s+/g, ' ').toUpperCase(), points])
+}
+
 export function compareAlaskaActivity(report, activities, { today = getToday() } = {}) {
   const years = new Set([Number(report.start.slice(0, 4)), Number(report.end.slice(0, 4))])
   const charges = activities.filter(item => item.type === 'card_spend' && item.date && item.date <= today)
@@ -127,6 +101,13 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
       bonuses.set(activity.date, [...(bonuses.get(activity.date) || []), activity])
     }
   }
+  const misc = activities.filter(activity => activity.type === 'misc')
+  const miscCounts = new Map()
+  for (const row of report.rows) {
+    if (row.kind !== 'other') continue
+    const key = miscKey(row.date, row.label, row.points)
+    miscCounts.set(key, (miscCounts.get(key) || 0) + 1)
+  }
   const alaskaCounts = new Map()
   const alaskaBonusCounts = new Map()
   for (const row of report.rows) {
@@ -140,7 +121,15 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     const flight = !duplicate ? candidates[0] : undefined
     const bonusCandidates = row.kind === 'bonus' ? bonuses.get(row.date) || [] : []
     const bonus = bonusCandidates.length === 1 && alaskaBonusCounts.get(row.date) === 1 ? bonusCandidates[0] : undefined
-    const matchedActivity = flight || bonus
+    const key = row.kind === 'other' ? miscKey(row.date, row.label, row.points) : null
+    const existingMisc = key ? misc.find(activity => activity.alaskaActivityKey === key
+      || miscKey(activity.date, activity.description || '', activity.statusPoints) === key) : null
+    // A manually entered credit may have a shorter description. Flag a possible
+    // overlap for review instead of assuming it should be imported a second time.
+    const possibleMisc = key && misc.some(activity => activity.statusPoints === row.points
+      && Math.abs(Date.parse(activity.date) - Date.parse(row.date)) <= 2 * 86400000
+      && (!activity.alaskaActivityKey || /\bLYFT\b/i.test(row.label) && /\bLYFT\b/i.test(activity.description || '')))
+    const matchedActivity = flight || bonus || existingMisc
     const isCard = row.kind === 'card'
     const cardMonth = isCard ? byClose.get(row.date) : undefined
     const uniqueCardCredit = cardCreditsByMonth.get(row.date.slice(0, 7)) === 1
@@ -149,7 +138,14 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
       : (matchedActivity ? matchedActivity.statusPoints || 0 : null)
     const result = trackerPoints !== null ? (trackerPoints === row.points ? 'Match' : 'Points differ')
       : !row.key || duplicate ? 'Needs review' : 'Alaska only'
-    return { ...row, trackerPoints, result, cardMonth }
+    let change = null
+    if (row.date <= today && row.status.toLowerCase() === 'credited' && row.points > 0) {
+      if (flight && trackerPoints !== row.points) change = { activity: flight, data: { statusPoints: row.points } }
+      if (key && !existingMisc && !possibleMisc && miscCounts.get(key) === 1 && /^POINTS\.COM\s/i.test(row.label)) {
+        change = { data: { type: 'misc', date: row.date, description: row.label, statusPoints: row.points, alaskaActivityKey: key } }
+      }
+    }
+    return { ...row, trackerPoints, result, cardMonth, change }
   }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review')
   const cardRows = rows.filter(row => row.kind === 'card')
   for (const month of cardMonths) {

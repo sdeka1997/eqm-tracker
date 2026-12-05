@@ -4,6 +4,7 @@ import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, del
 import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
 import TierProgress from './TierProgress'
+import CardStatementReview from './CardStatementReview'
 import AlaskaReconciliation from './AlaskaReconciliation'
 import FlightSetupModal from './FlightSetupModal'
 import ActivityLog from './ActivityLog'
@@ -47,7 +48,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity } = useActivities(user.uid, year)
+  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -108,11 +109,15 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     if (demo) return
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
+      setStatementBackup(snap.data()?.cardStatementBackup ?? null)
+      setAlaskaBackup(snap.data()?.alaskaActivityBackup ?? null)
     })
   }, [user.uid])
 
   // Watch Plaid connection state
   const [plaidConnected, setPlaidConnected] = useState(false)
+  const [statementBackup, setStatementBackup] = useState(undefined)
+  const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
   // Card spend across all years: imported Plaid IDs for deduplication, and the
   // newest posted date as the sync cutoff. The cutoff must span years, or a
@@ -473,7 +478,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Card spend */}
             <div data-tour="card">
-            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
+            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} onReview={!demo ? () => setModal('card-review') : undefined} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
@@ -494,7 +499,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {/* Modal */}
       {modal && modal !== 'setup' && (
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
-          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${modal === 'reconciliation' ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
+          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 flex items-center justify-between">
               <h2 className="font-semibold text-slate-800">
                 {modal === 'flight'     && '✈️ Add Flight'}
@@ -503,12 +508,18 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
                 {modal === 'reconciliation' && 'Reconcile with Alaska'}
+                {modal === 'card-review' && 'Review bank statement'}
               </h2>
               <button onClick={() => setModal(null)} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">×</button>
             </div>
             <div className="p-5">
               {modal === 'reconciliation' && (
-                <AlaskaReconciliation activities={allActivities} year={year} />
+                <AlaskaReconciliation activities={allActivities} year={year} backup={alaskaBackup}
+                  onApply={demo ? undefined : (changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
+                  onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')} />
+              )}
+              {modal === 'card-review' && (
+                <CardStatementReview activities={allActivities} year={year} backup={statementBackup} onApply={(changes, id) => applyCorrections(changes, id, 'cardStatementBackup')} onRestore={id => restoreCorrections(id, 'cardStatementBackup')} onClose={() => setModal(null)} />
               )}
               {modal === 'flight' && (
                 <FlightForm
@@ -547,7 +558,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   uid={user.uid}
                   existingPlaidIds={allPlaidIds}
                   latestCardDate={latestCardDate}
-                  onAddActivity={addActivity}
+                  onAddActivity={importPlaidActivity}
                   onCancel={() => setModal(null)}
                 />
               )}
