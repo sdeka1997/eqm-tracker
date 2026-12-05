@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useId } from 'react'
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import { syncFlightsFromGmail } from '../utils/gmailSync'
@@ -41,6 +41,8 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
     ? new Date(new Date(lastPoll).getTime() - 86400000).toISOString().slice(0, 10)
     : new Date(Date.now() - 21 * 86400000).toISOString().slice(0, 10)
   const [sinceOverride, setSinceOverride] = useState(null)
+  const [showRange, setShowRange] = useState(false)
+  const rangeId = useId()
   // null = up to now (an open-ended sync). A set end date makes this a backfill.
   const [untilDate, setUntilDate] = useState(null)
   const sinceDate = sinceOverride ?? defaultSinceDate
@@ -194,11 +196,16 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
               <p className="font-semibold text-slate-800">What this does</p>
               <p>Searches Gmail for flight emails in the selected range and adds flight details to your review queue.</p>
               <p className="text-xs text-slate-400">
-                {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching from {sinceDate}
+                {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching{' '}
+                <button type="button" aria-expanded={showRange} aria-controls={rangeId}
+                  onClick={() => setShowRange(open => !open)}
+                  className="underline decoration-dashed underline-offset-2 hover:text-alaska-blue"
+                  title="Change sync range">from</button>{' '}
+                {sinceDate}
                 {untilDate && ` through ${untilDate}`}
               </p>
             </div>
-            <fieldset className="space-y-2 rounded-xl border border-slate-200 px-3 pb-3 text-sm text-slate-700">
+            <fieldset id={rangeId} hidden={!showRange} className="space-y-2 rounded-xl border border-slate-200 px-3 pb-3 text-sm text-slate-700">
               <legend className="px-1 text-xs font-semibold">Developer tools</legend>
               <div className="flex flex-wrap items-end gap-3">
                 <label className="space-y-1">
@@ -221,8 +228,8 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
                 )}
               </div>
               <p className="text-xs text-slate-500">A custom range applies to this scan only. Your regular sync date stays the same.</p>
-              {rangeError && <p role="alert" className="text-xs text-red-700">{rangeError}</p>}
             </fieldset>
+            {rangeError && <p role="alert" className="text-xs text-red-700">{rangeError}</p>}
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Gemini key saved</span>
               <div className="flex gap-3">
