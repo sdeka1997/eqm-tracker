@@ -194,12 +194,11 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
               <p className="font-semibold text-slate-800">What this does</p>
               <p>Searches Gmail for new flight emails since your last poll, extracts flight details using Gemini AI, and adds them to your review queue.</p>
               <p className="text-xs text-slate-400">
-                {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching{' '}
+                {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching from{' '}
                 <button type="button" aria-expanded={showRange} aria-controls={rangeId}
                   onClick={() => setShowRange(open => !open)}
                   className="underline decoration-dashed underline-offset-2 hover:text-alaska-blue"
-                  title="Open custom sync range">from</button>{' '}
-                {defaultSinceDate}
+                  title="Open custom sync range">{defaultSinceDate}</button>
               </p>
             </div>
             {showRange && (
