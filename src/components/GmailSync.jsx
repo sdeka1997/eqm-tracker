@@ -24,6 +24,9 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
   const [summary, setSummary] = useState({ added: 0, cancelled: 0, failedBatches: [] })
   const [debugLog, setDebugLog] = useState([])
   const [debugOpen, setDebugOpen] = useState(false)
+  const [retryingId, setRetryingId] = useState(null)
+  const [retryFeedback, setRetryFeedback] = useState({})
+  const retryInProgress = useRef(false)
   const hostname = window.location.hostname
   const showDebug = hostname === 'localhost' || hostname === '127.0.0.1'
     || import.meta.env.VITE_VERCEL_ENV === 'preview'
@@ -140,6 +143,56 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
     if (newToken) {
       setCurrentToken(newToken)
       runSync(newToken, lastScanRange.current)
+    }
+  }
+
+  async function retryEmail(entry, reconnect = false) {
+    if (retryInProgress.current) return
+    retryInProgress.current = true
+    const id = entry.messageId
+    setRetryingId(id)
+    setRetryFeedback(current => ({ ...current, [id]: null }))
+    try {
+      const token = reconnect ? await onRefreshToken?.() : currentToken
+      if (!token) throw new Error('Gmail API error 401: Gmail access is required.')
+      if (reconnect) setCurrentToken(token)
+      const attempt = await syncFlightsFromGmail(token, geminiKey, {
+        retryMessageId: id, earningMethod, userName, existingSegmentsByPNR,
+      })
+      const updatedEntry = attempt.debugLog[0]
+      if (attempt.failedBatches.length) throw new Error(attempt.failedBatches[0].message)
+      const cancelledCodes = new Set(debugLog.filter(item => item.cancelled)
+        .flatMap(item => item.confirmationNumbers || [item.confirmationNumber]).filter(Boolean))
+      let added = 0
+      let suppressed = false
+      for (const flight of attempt.results) {
+        if (flight.type !== 'flight') continue
+        if (flight.confirmationNumbers.some(code => cancelledCodes.has(code))) {
+          suppressed = true
+          continue
+        }
+        if (await onAddPending(flight)) added++
+      }
+      const feedback = added ? `${added} flight${added === 1 ? '' : 's'} added to the review queue.`
+        : suppressed ? 'A cancellation in this scan matches the reservation. No flights were added.'
+        : attempt.results.some(item => item.type === 'flight') ? 'These flights are already in the tracker or review queue.'
+        : updatedEntry?.detail || 'No flight segments found on retry.'
+      if (updatedEntry) setDebugLog(current => current.map(item => item.messageId === id ? {
+        ...updatedEntry,
+        disposition: suppressed ? 'cancelled_suppressed' : updatedEntry.disposition,
+        detail: feedback,
+      } : item))
+      setSummary(current => ({ ...current, added: current.added + added }))
+      setRetryFeedback(current => ({ ...current, [id]: { message: feedback } }))
+    } catch (error) {
+      const reconnect = error.message?.startsWith('Gmail API error 401:')
+      setRetryFeedback(current => ({ ...current, [id]: {
+        message: reconnect ? 'Gmail access expired. Reconnect to retry this email.' : error.message,
+        error: true, reconnect,
+      } }))
+    } finally {
+      retryInProgress.current = false
+      setRetryingId(null)
     }
   }
 
@@ -360,7 +413,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
             {debugOpen && (
               <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
                 {debugLog.map((entry, i) => (
-                  <div key={i} className="px-3 py-2 space-y-0.5">
+                  <div key={entry.messageId || i} className="px-3 py-2 space-y-0.5">
                     <div className="flex items-start justify-between gap-2">
                       <span className="text-slate-700 font-medium truncate flex-1" title={entry.subject}>{entry.subject}</span>
                       <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold ${dispositionStyle[entry.disposition] || 'bg-slate-100 text-slate-500'}`}>
@@ -368,7 +421,18 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
                       </span>
                     </div>
                     <div className="text-slate-400 truncate">{entry.from} · {entry.date}{entry.emailKind && entry.emailKind !== 'other' ? ` · ${entry.emailKind}` : ''}{entry.confirmationNumber ? ` · PNR: ${entry.confirmationNumber}` : ''}</div>
-                    {entry.detail && <div className="text-slate-500">{entry.detail}</div>}
+                    {entry.detail && !retryFeedback[entry.messageId] && <div className="text-slate-500">{entry.detail}</div>}
+                    {retryFeedback[entry.messageId] && (
+                      <p role="status" className={retryFeedback[entry.messageId].error ? 'text-red-700' : 'text-slate-600'}>
+                        {retryFeedback[entry.messageId].message}
+                      </p>
+                    )}
+                    {entry.messageId && !entry.cancelled && ['no_segments', 'not_booking', 'batch_failed'].includes(entry.disposition) && (
+                      <button type="button" disabled={retryingId !== null} onClick={() => retryEmail(entry, retryFeedback[entry.messageId]?.reconnect)}
+                        className="mt-1 font-semibold text-alaska-blue hover:underline disabled:opacity-50">
+                        {retryingId === entry.messageId ? 'Retrying…' : retryFeedback[entry.messageId]?.reconnect ? 'Reconnect and retry' : 'Retry extraction'}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
