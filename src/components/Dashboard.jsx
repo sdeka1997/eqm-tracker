@@ -1,6 +1,6 @@
 import ThemeSelect from './ThemeSelect'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch } from 'firebase/firestore'
+import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch, runTransaction } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
 import TierProgress from './TierProgress'
@@ -22,6 +22,7 @@ import Spinner from './Spinner'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
+import { gmailReplacement } from '../utils/gmailReview'
 
 const EARNING_METHOD_KEY = 'atmos_earning_method'
 
@@ -186,7 +187,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const existingSegmentsByPNR = useMemo(() => {
     const map = new Map()
     allActivitiesByPNR.forEach((acts, pnr) => {
-      map.set(pnr, acts.map(a => ({ origin: a.origin, destination: a.destination, date: a.date })))
+      map.set(pnr, acts.map(a => ({ origin: a.origin, destination: a.destination, date: a.date, flightNumber: a.flightNumber })))
     })
     return map
   }, [allActivitiesByPNR])
@@ -214,13 +215,26 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     localStorage.setItem(EARNING_METHOD_KEY, method)
   }
 
-  async function handleConfirmPending({ replaceManualId, ...confirmed }) {
+  async function handleConfirmPending({ replaceManualId, gmailReplacement: replacement, relatedGmailBooking, ...confirmed }) {
     // The review card's "Replace your manual flight" box was ticked: match them,
     // the same as picking this flight from the manual flight's edit screen.
-    const manual = replaceManualId && allActivities.find(a => a.id === replaceManualId)
-    if (replaceManualId && !manual) throw new Error('The flight changed. Open the review card again.')
+    const manual = !replacement && replaceManualId && allActivities.find(a => a.id === replaceManualId)
+    if (!replacement && replaceManualId && !manual) throw new Error('The flight changed. Open the review card again.')
     const data = { ...projectionSnapshot(confirmed), year: confirmed.year || year }
-    if (manual) {
+    if (replacement) {
+      const target = doc(db, 'users', user.uid, 'activities', replacement.id)
+      const pendingRef = doc(db, 'users', user.uid, 'pending', confirmed.id)
+      await runTransaction(db, async transaction => {
+        const [flight, queued] = await Promise.all([transaction.get(target), transaction.get(pendingRef)])
+        const saved = flight.data()
+        if (!queued.exists() || !saved || saved.alaskaFlightKey || saved.possibleCancellation
+          || Object.entries(replacement).some(([field, expected]) => field !== 'id' && (saved[field] ?? null) !== expected)) {
+          throw new Error('The saved flight changed. Review the itinerary again before replacing it.')
+        }
+        transaction.update(target, data)
+        transaction.delete(pendingRef)
+      })
+    } else if (manual) {
       await updateActivity(manual.id, {
         ...data,
         ...(manual.alaskaFlightKey ? { statusPoints: manual.statusPoints } : {}),
@@ -230,7 +244,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     } else {
       await addActivity(data)
     }
-    await dismissPending(confirmed.id)
+    if (!replacement) await dismissPending(confirmed.id)
     setLastConfirmed(confirmed)
     bumpTourEvent('confirmed')
   }
@@ -578,12 +592,13 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   accessToken={calendarToken}
                   earningMethod={earningMethod}
                   onAddPending={async (data) => {
-                    if (data.confirmationNumber && allActivitiesByPNR.has(data.confirmationNumber)) {
-                      // PNR match — remove all existing legs for this PNR and re-queue for review
-                      for (const act of allActivitiesByPNR.get(data.confirmationNumber)) {
-                        await removeActivity(act.id)
-                      }
-                      return addPending(data, {})
+                    const { replacement, related, unchanged } = gmailReplacement(data, allActivitiesByPNR)
+                    if (unchanged) return false
+                    if (related) {
+                      return addPending({
+                        ...data, relatedGmailBooking: true,
+                        ...(replacement ? { gmailReplacement: replacement } : {}),
+                      })
                     }
                     return addPending(data, {
                       existingFlightKeys: allGmailFlightKeys,

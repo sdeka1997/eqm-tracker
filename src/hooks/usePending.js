@@ -77,8 +77,13 @@ export function usePending(uid) {
         const inPending = pending.some(p => gmailDedupeKey(p) === dedupeKey)
         if (inPending || inConfirmed || inflightKeys.current.has(dedupeKey)) return false
         inflightKeys.current.add(dedupeKey)
-        await addDoc(collection(db, 'users', uid, 'pending'), { ...data, addedAt: serverTimestamp() })
-        return true
+        try {
+          await addDoc(collection(db, 'users', uid, 'pending'), { ...data, addedAt: serverTimestamp() })
+          return true
+        } catch (error) {
+          inflightKeys.current.delete(dedupeKey)
+          throw error
+        }
       }
     }
     await addDoc(collection(db, 'users', uid, 'pending'), {
