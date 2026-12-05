@@ -251,7 +251,7 @@ export function useActivities(uid, year) {
     let timer
     function refreshDate() {
       const now = new Date()
-      const nextDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
+      const nextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
       setToday(getToday())
       timer = setTimeout(refreshDate, nextDay - now.getTime())
     }

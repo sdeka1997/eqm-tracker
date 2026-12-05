@@ -23,7 +23,7 @@ const TIER_BAR_COLORS = {
 }
 
 function pct(points) {
-  return Math.min(100, (points / MAX_POINTS) * 100)
+  return Math.max(0, Math.min(100, (points / MAX_POINTS) * 100))
 }
 
 function zonePct(start, end) {
@@ -82,7 +82,7 @@ export default function TierProgress({ earnedPoints, plannedPoints }) {
           />
         )}
 
-        {/* Earned fill */}
+        {/* Estimate so far */}
         <div
           className="absolute left-0 top-0 h-full rounded-full transition-all duration-500"
           style={{ width: `${pct(earnedPoints)}%`, background: barColors.solid }}
@@ -111,26 +111,14 @@ export default function TierProgress({ earnedPoints, plannedPoints }) {
         ))}
       </div>
 
-      {/* Summary */}
-      <div className="flex items-center justify-between text-sm pt-1">
-        <div>
-          <span className="font-bold text-slate-800">{earnedPoints.toLocaleString()}</span>
-          <span className="text-slate-400 ml-1">SP earned</span>
-          {plannedPoints > 0 && (
-            <span className="text-slate-400 ml-2">
-              · <span className="text-slate-500">{totalPoints.toLocaleString()}</span> with planned
-            </span>
-          )}
-        </div>
-        <div className="text-right">
-          {nextTier ? (
-            <span className="text-slate-400 text-xs">
-              {(nextTier.points - earnedPoints).toLocaleString()} SP to {nextTier.name}
-            </span>
-          ) : (
-            <span className="text-xs text-purple-600 font-medium">Titanium achieved ✓</span>
-          )}
-        </div>
+      <div className="pt-1 text-right">
+        {nextTier ? (
+          <span className="text-slate-400 text-xs">
+            {(nextTier.points - earnedPoints).toLocaleString()} SP to {nextTier.name} from this estimate
+          </span>
+        ) : (
+          <span className="text-xs text-purple-600 font-medium">At the Titanium threshold</span>
+        )}
       </div>
     </div>
   )

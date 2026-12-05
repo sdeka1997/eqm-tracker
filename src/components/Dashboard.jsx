@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch } from 'firebase/firestore'
+import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch, runTransaction } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
 import TierProgress from './TierProgress'
@@ -20,6 +20,7 @@ import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionS
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
+import { gmailReplacement } from '../utils/gmailReview'
 
 const EARNING_METHOD_KEY = 'atmos_earning_method'
 
@@ -178,7 +179,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const existingSegmentsByPNR = useMemo(() => {
     const map = new Map()
     allActivitiesByPNR.forEach((acts, pnr) => {
-      map.set(pnr, acts.map(a => ({ origin: a.origin, destination: a.destination, date: a.date })))
+      map.set(pnr, acts.map(a => ({ origin: a.origin, destination: a.destination, date: a.date, flightNumber: a.flightNumber })))
     })
     return map
   }, [allActivitiesByPNR])
@@ -206,13 +207,26 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     localStorage.setItem(EARNING_METHOD_KEY, method)
   }
 
-  async function handleConfirmPending({ replaceManualId, ...confirmed }) {
+  async function handleConfirmPending({ replaceManualId, gmailReplacement: replacement, relatedGmailBooking, ...confirmed }) {
     // The review card's "Replace your manual flight" box was ticked: match them,
     // the same as picking this flight from the manual flight's edit screen.
-    const manual = replaceManualId && allActivities.find(a => a.id === replaceManualId)
-    if (replaceManualId && !manual) throw new Error('The flight changed. Open the review card again.')
+    const manual = !replacement && replaceManualId && allActivities.find(a => a.id === replaceManualId)
+    if (!replacement && replaceManualId && !manual) throw new Error('The flight changed. Open the review card again.')
     const data = { ...projectionSnapshot(confirmed), year: confirmed.year || year }
-    if (manual) {
+    if (replacement) {
+      const target = doc(db, 'users', user.uid, 'activities', replacement.id)
+      const pendingRef = doc(db, 'users', user.uid, 'pending', confirmed.id)
+      await runTransaction(db, async transaction => {
+        const [flight, queued] = await Promise.all([transaction.get(target), transaction.get(pendingRef)])
+        const saved = flight.data()
+        if (!queued.exists() || !saved || saved.alaskaFlightKey || saved.possibleCancellation
+          || Object.entries(replacement).some(([field, expected]) => field !== 'id' && (saved[field] ?? null) !== expected)) {
+          throw new Error('The saved flight changed. Review the itinerary again before replacing it.')
+        }
+        transaction.update(target, data)
+        transaction.delete(pendingRef)
+      })
+    } else if (manual) {
       await updateActivity(manual.id, {
         ...data,
         ...(manual.alaskaFlightKey ? { statusPoints: manual.statusPoints } : {}),
@@ -222,7 +236,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     } else {
       await addActivity(data)
     }
-    await dismissPending(confirmed.id)
+    if (!replacement) await dismissPending(confirmed.id)
     setLastConfirmed(confirmed)
     bumpTourEvent('confirmed')
   }
@@ -358,11 +372,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             <div data-tour="points" className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
-                  <div className="text-4xl font-black text-alaska-navy">{earnedPoints.toLocaleString()}</div>
+                  <div className="text-4xl font-black text-alaska-navy">{earnedPoints.toLocaleString()} <span className="text-xl">SP</span></div>
                   <div className="text-sm text-slate-500 mt-0.5">
-                    Status Points earned in {year}
-                    {plannedPoints > 0 && (
-                      <span className="ml-1 text-slate-400">· {totalPoints.toLocaleString()} with planned</span>
+                    Estimated so far in {year}
+                    {plannedPoints !== 0 && (
+                      <span className="ml-1 text-slate-400">· {totalPoints.toLocaleString()} SP with planned</span>
                     )}
                   </div>
                 </div>
@@ -370,7 +384,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   {currentTier ? (
                     <div>
                       <div className="font-bold text-slate-800">{currentTier.name}</div>
-                      <div className="text-xs text-slate-500">Current tier</div>
+                      <div className="text-xs text-slate-500">Estimated tier</div>
                     </div>
                   ) : (
                     <div className="font-medium text-slate-400 text-sm">No tier yet</div>
@@ -392,8 +406,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                       <div key={r.label} className="flex items-center justify-between text-xs">
                         <span className="text-slate-400">{r.label}</span>
                         <span className="text-slate-600">
-                          +{r.earned.toLocaleString()} SP
-                          {r.planned > 0 && <span className="text-slate-400 ml-1">· +{r.planned.toLocaleString()} planned</span>}
+                          {r.earned > 0 ? '+' : ''}{r.earned.toLocaleString()} SP
+                          {r.planned !== 0 && <span className="text-slate-400 ml-1">· {r.planned > 0 ? '+' : ''}{r.planned.toLocaleString()} planned</span>}
                         </span>
                       </div>
                     ))}
@@ -610,12 +624,13 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   accessToken={calendarToken}
                   earningMethod={earningMethod}
                   onAddPending={async (data) => {
-                    if (data.confirmationNumber && allActivitiesByPNR.has(data.confirmationNumber)) {
-                      // PNR match — remove all existing legs for this PNR and re-queue for review
-                      for (const act of allActivitiesByPNR.get(data.confirmationNumber)) {
-                        await removeActivity(act.id)
-                      }
-                      return addPending(data, {})
+                    const { replacement, related, unchanged } = gmailReplacement(data, allActivitiesByPNR)
+                    if (unchanged) return false
+                    if (related) {
+                      return addPending({
+                        ...data, relatedGmailBooking: true,
+                        ...(replacement ? { gmailReplacement: replacement } : {}),
+                      })
                     }
                     return addPending(data, {
                       existingFlightKeys: allGmailFlightKeys,

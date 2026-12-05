@@ -1,3 +1,4 @@
+import { saveGmailReview } from '../utils/gmailReview'
 import { useState, useEffect, useRef, useId } from 'react'
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
@@ -107,24 +108,14 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
       })
       setDebugLog(log)
 
-      let added = 0, cancelled = 0
-      for (const item of results) {
-        if (item.type === 'cancellation') {
-          const flagged = await onFlagCancellation?.(item.confirmationNumber)
-          if (flagged) cancelled++
-        } else {
-          // Count documents actually written, not results emitted — addPending
-          // returns false when a segment is deduplicated away.
-          if (await onAddPending(item)) added++
-        }
-      }
+      const { added, cancelled, suppressed } = await saveGmailReview(results, { onAddPending, onFlagCancellation })
 
       // A backfill only covers its selected dates. Keep the regular cursor so
       // the next automatic sync still scans from its previous checkpoint.
       if (failedBatches.length === 0 && !scanRange) {
         await onPollComplete(new Date().toISOString())
       }
-      setSummary({ added, cancelled, failedBatches })
+      setSummary({ added, cancelled, suppressed, failedBatches })
       setState('done')
     } catch (err) {
       if (err.message?.includes('401')) {
@@ -161,18 +152,10 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
       })
       const updatedEntry = attempt.debugLog[0]
       if (attempt.failedBatches.length) throw new Error(attempt.failedBatches[0].message)
-      const cancelledCodes = new Set(debugLog.filter(item => item.cancelled)
-        .flatMap(item => item.confirmationNumbers || [item.confirmationNumber]).filter(Boolean))
-      let added = 0
-      let suppressed = false
-      for (const flight of attempt.results) {
-        if (flight.type !== 'flight') continue
-        if (flight.confirmationNumbers.some(code => cancelledCodes.has(code))) {
-          suppressed = true
-          continue
-        }
-        if (await onAddPending(flight)) added++
-      }
+      const { added, suppressed } = await saveGmailReview(attempt.results.filter(item => item.type === 'flight'), {
+        onAddPending,
+        cancellations: debugLog.filter(item => item.cancelled),
+      })
       const feedback = added ? `${added} flight${added === 1 ? '' : 's'} added to the review queue.`
         : suppressed ? 'A cancellation in this scan matches the reservation. No flights were added.'
         : attempt.results.some(item => item.type === 'flight') ? 'These flights are already in the tracker or review queue.'
@@ -384,6 +367,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
         <div className="text-center py-4 space-y-2">
           <div className="text-4xl mb-3">📋</div>
           <p className="font-semibold text-slate-800">{summary.added} flight{summary.added !== 1 ? 's' : ''} added to review queue</p>
+          {summary.suppressed > 0 && <p className="text-sm text-slate-600">{summary.suppressed} matching cancelled flight{summary.suppressed === 1 ? '' : 's'} skipped</p>}
           {summary.cancelled > 0 && (
             <p className="text-sm text-amber-600">{summary.cancelled} flagged as possibly cancelled</p>
           )}
