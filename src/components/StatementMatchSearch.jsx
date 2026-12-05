@@ -3,12 +3,12 @@ import { useState } from 'react'
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const pageSize = 10
 
-export default function StatementMatchSearch({ label, source, entries, canMatch, onMatch, disabled }) {
+export default function StatementMatchSearch({ label, source, entries, excludeId, canMatch, onMatch, disabled }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(pageSize)
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const results = open ? entries.map(entry => {
+  const results = open ? entries.filter(entry => !excludeId || entry.id !== excludeId).map(entry => {
     const date = entry.postedDate || entry.date
     const amount = money.format(entry.amount)
     const description = entry.notes || 'Card spend'
