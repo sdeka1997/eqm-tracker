@@ -6,11 +6,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
       // Resolve appearance before the first paint.
-      let appearance;
-      try { appearance = localStorage.getItem('atmos_theme'); } catch {}
-      document.documentElement.dataset.theme = appearance === 'light' || appearance === 'dark'
-        ? appearance
-        : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      const systemAppearance = matchMedia('(prefers-color-scheme: dark)');
+      const appearanceRoot = document.documentElement;
+      let savedAppearance;
+      try { savedAppearance = localStorage.getItem('atmosColorMode'); } catch {}
+      appearanceRoot.dataset.appearance = savedAppearance === 'light' || savedAppearance === 'dark'
+        ? savedAppearance : 'system';
+      function applyAppearance() {
+        const mode = appearanceRoot.dataset.appearance;
+        appearanceRoot.dataset.theme = mode === 'system' ? (systemAppearance.matches ? 'dark' : 'light') : mode;
+      }
+      applyAppearance();
+      systemAppearance.addEventListener('change', applyAppearance);
+      new MutationObserver(applyAppearance).observe(appearanceRoot, { attributeFilter: ['data-appearance'] });
     </script>
     <title>Atmos Tracker</title>
   </head>

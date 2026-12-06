@@ -1,3 +1,4 @@
+const { resolvePlaidAccounts } = require('./plaidAccounts')
 const { onCall } = require('firebase-functions/v2/https')
 const { defineSecret } = require('firebase-functions/params')
 const admin = require('firebase-admin')
@@ -78,14 +79,12 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
   const creditAccounts = accountsRes.data.accounts.filter(a => a.type === 'credit')
   if (creditAccounts.length === 0) return { transactions: [], accounts: [] }
 
-  // Plaid rejects an empty account_ids array, so never let the intersection of
-  // "saved selection" and "accounts this Item actually returns" produce one.
-  // They can diverge if the Item is re-linked, since account ids are reissued.
   const selectedAccountIds = plaid.selectedAccountIds || []
-  const matched = creditAccounts
-    .filter(a => selectedAccountIds.includes(a.account_id))
-    .map(a => a.account_id)
-  const accountIds = matched.length > 0 ? matched : creditAccounts.map(a => a.account_id)
+  const accounts = creditAccounts.map(a => ({ id: a.account_id, name: a.name, last4: a.mask }))
+  const accountIds = resolvePlaidAccounts(selectedAccountIds, creditAccounts)
+  if (request.data?.accountsOnly || !accountIds.length) {
+    return { transactions: [], accounts, selectedAccountIds, needsAccountSelection: !accountIds.length }
+  }
 
   // Default to two years back, which is Plaid's standard history depth.
   const { startDate, endDate } = request.data || {}
@@ -102,7 +101,7 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
       access_token: plaid.accessToken,
       start_date: start,
       end_date: end,
-      options: { account_ids: accountIds, count: 500, offset },
+      options: { account_ids: accountIds, count: 500, offset, include_original_description: true },
     })
     total = txRes.data.total_transactions
     for (const tx of txRes.data.transactions) {
@@ -131,7 +130,7 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
 
   return {
     transactions: allTransactions,
-    accounts: creditAccounts.map(a => ({ id: a.account_id, name: a.name, last4: a.mask })),
+    accounts,
     selectedAccountIds,
     range: { start, end },
   }

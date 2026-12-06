@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
 import {
-  collection, addDoc, deleteDoc, updateDoc, doc, onSnapshot,
-  serverTimestamp, runTransaction, deleteField,
+  collection, addDoc, updateDoc, doc, onSnapshot,
+  serverTimestamp, runTransaction, deleteField, getDocsFromServer, getDocFromServer, query, where,
 } from 'firebase/firestore'
+import { hasUnreviewedPlaidOverlap, plaidStatementCandidates } from '../utils/cardStatement'
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
 import { getCardMonths, getStatusBreakdown, getToday } from '../utils/calculations'
@@ -11,6 +12,13 @@ export function useActivities(uid, year) {
   const [allActivities, setActivities] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+
+  function retryActivities() {
+    setLoading(true)
+    setError(null)
+    setLoadAttempt(attempt => attempt + 1)
+  }
 
   useEffect(() => {
     if (!uid) return
@@ -24,9 +32,18 @@ export function useActivities(uid, year) {
         setLoading(false)
       })
     }
+    let receivedActivities = false
+    const loadTimer = setTimeout(() => {
+      setLoading(false)
+      setError('The connection is taking longer than expected.')
+    }, 12000)
     const unsub = onSnapshot(
       collection(db, 'users', uid, 'activities'),
+      { includeMetadataChanges: true },
       (snap) => {
+        if (!receivedActivities && snap.metadata.fromCache && snap.empty) return
+        receivedActivities = true
+        clearTimeout(loadTimer)
         const docs = snap.docs.map((d) => ({ ...d.data(), id: d.id }))
         // Sort client-side — avoids needing a Firestore composite index
         docs.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
@@ -35,13 +52,17 @@ export function useActivities(uid, year) {
         setError(null)
       },
       (err) => {
+        clearTimeout(loadTimer)
         console.error('Firestore error:', err)
         setLoading(false)
         setError(err.message)
       },
     )
-    return unsub
-  }, [uid])
+    return () => {
+      clearTimeout(loadTimer)
+      unsub()
+    }
+  }, [uid, loadAttempt])
 
   // An entry belongs to the status year of its own date, not the year being
   // viewed — otherwise a Dec 2025 entry added from the 2026 tab counts for 2026.
@@ -59,20 +80,42 @@ export function useActivities(uid, year) {
     })
   }
 
-  async function importPlaidActivity(data) {
-    const ref = doc(db, 'users', uid, 'activities', `plaid_${encodeURIComponent(data.plaidTxId)}`)
+  async function importPlaidActivity(data, match, reviewedIds = [], statementBackupId) {
+    const userRef = doc(db, 'users', uid)
+    const activitiesRef = collection(userRef, 'activities')
+    const ref = doc(activitiesRef, `plaid_${encodeURIComponent(data.plaidTxId)}`)
+    const matchRef = match && doc(activitiesRef, match.id)
     return runTransaction(db, async transaction => {
-      if ((await transaction.get(ref)).exists()) return false
-      transaction.set(ref, { ...data, ...yearOf(data), createdAt: serverTimestamp() })
+      const [existing, user] = await Promise.all([transaction.get(ref), transaction.get(userRef)])
+      if (existing.exists()) return false
+      if ((user.data()?.cardStatementBackup?.id ?? null) !== statementBackupId) {
+        throw new Error('Statement review changed during sync. Start the sync again.')
+      }
+      const posted = { ...data, ...yearOf(data), createdAt: serverTimestamp() }
+      if (matchRef) {
+        const saved = (await transaction.get(matchRef)).data()
+        if (!reviewedIds.includes(match.id) || !saved
+          || !plaidStatementCandidates(data, [saved]).length
+          || saved.statementMatchKey !== match.statementMatchKey
+          || saved.date !== match.date || saved.notes !== match.notes) {
+          throw new Error('A statement match changed during sync. Start the sync again.')
+        }
+        // Keep the original Plaid entry for undo, but count the statement entry.
+        transaction.set(ref, { ...posted, type: 'plaid_statement_link', linkedStatementId: match.id })
+        transaction.update(matchRef, { plaidTxId: data.plaidTxId })
+      } else {
+        transaction.set(ref, posted)
+      }
+      transaction.set(userRef, { cardSyncRevision: (user.data()?.cardSyncRevision || 0) + 1 }, { merge: true })
       return true
     })
   }
 
   async function applyCorrections(changes, previousBackupId, backupField) {
     const updatedIds = changes.flatMap(({ activity }) => activity ? [activity.id] : [])
-    const creditKeys = changes.flatMap(({ data }) => data.alaskaFlightKey ? [data.alaskaFlightKey] : [])
+    const creditKeys = changes.flatMap(({ data }) => [data.alaskaFlightKey, data.statementMatchKey].filter(Boolean))
     if (new Set(updatedIds).size !== updatedIds.length || new Set(creditKeys).size !== creditKeys.length) {
-      throw new Error('Each flight and Alaska credit can be selected once.')
+      throw new Error('Each transaction and match can be selected once.')
     }
     if (isDemoUid(uid)) {
       for (const { activity, data } of changes) {
@@ -86,15 +129,28 @@ export function useActivities(uid, year) {
     const activityCollection = collection(db, 'users', uid, 'activities')
     const refs = await Promise.all(changes.map(async ({ activity, data }) => {
       if (activity) return doc(activityCollection, activity.id)
-      if (!data.alaskaActivityKey) return doc(activityCollection)
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data.alaskaActivityKey))
+      const key = data.alaskaActivityKey || data.statementMatchKey
+      if (!key) return doc(activityCollection)
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
       const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-      return doc(activityCollection, `alaska_${id}`)
+      return doc(activityCollection, `${data.alaskaActivityKey ? 'alaska' : 'statement'}_${id}`)
     }))
+    const cardAdditions = backupField === 'cardStatementBackup' ? changes.filter(change => !change.activity) : []
+    const ledgerRevision = cardAdditions.length ? (await getDocFromServer(userRef)).data()?.cardSyncRevision || 0 : null
+    if (cardAdditions.length) {
+      const snapshot = await getDocsFromServer(query(activityCollection, where('source', '==', 'plaid')))
+      const plaidRows = snapshot.docs.map(record => ({ ...record.data(), id: record.id }))
+      if (hasUnreviewedPlaidOverlap(changes, plaidRows)) {
+        throw new Error('A proposed addition overlaps a Plaid charge. Reload the statement and review the match.')
+      }
+    }
     await runTransaction(db, async transaction => {
       const [user, ...snapshots] = await Promise.all([userRef, ...refs].map(ref => transaction.get(ref)))
       if ((user.data()?.[backupField]?.id ?? null) !== previousBackupId) {
         throw new Error('The saved backup changed. Review the current backup and try again.')
+      }
+      if (ledgerRevision !== null && (user.data()?.cardSyncRevision || 0) !== ledgerRevision) {
+        throw new Error('Card sync changed the ledger during review. Reload the statement and review again.')
       }
       const entries = changes.map(({ activity, data }, index) => {
         const saved = snapshots[index].data()
@@ -104,10 +160,10 @@ export function useActivities(uid, year) {
           return { id: refs[index].id, created: true, after }
         }
         const fields = activity.type === 'card_spend'
-          ? ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate']
+          ? ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints', 'statementDuplicate', 'airlineTicketNumber', 'statementMatchKey', 'statementAccountKey', 'cardLast4']
           : ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus', 'importedFrom', 'manuallyFlown', 'alaskaFlightKey']
         if (!saved || fields.some(field => saved[field] !== activity[field])
-          || (data.statementDuplicate && saved.plannedAs)) {
+          || (activity.type === 'card_spend' && data.excludedFromCardPoints && !data.statementMatchKey && saved.plannedAs)) {
           throw new Error('A transaction changed while you were reviewing. Reload the upload and review again.')
         }
         const before = Object.fromEntries(Object.keys(after).filter(key => saved[key] !== undefined)
@@ -135,14 +191,28 @@ export function useActivities(uid, year) {
 
       const refs = backup.entries.map(({ id }) => doc(db, 'users', uid, 'activities', id))
       const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)))
+      const plaidLinks = await Promise.all(snapshots.map(async (snapshot, index) => {
+        const id = snapshot.data()?.plaidTxId
+        if (!backup.entries[index].created || !id || backupField !== 'cardStatementBackup') return null
+        const ref = doc(db, 'users', uid, 'activities', `plaid_${encodeURIComponent(id)}`)
+        return transaction.get(ref)
+      }))
       backup.entries.forEach(({ before, after, created, type }, index) => {
         const saved = snapshots[index].data()
         if (saved?.type !== (type || after.type || 'card_spend') || Object.keys(after).some(key => saved[key] !== after[key])) {
           throw new Error('A backed-up transaction was edited or deleted. Restore stopped to protect your newer changes.')
         }
         if (created) {
-          if (Object.keys(saved).some(key => key !== 'createdAt' && !Object.hasOwn(after, key))) {
+          if (Object.keys(saved).some(key => key !== 'createdAt' && !(key === 'plaidTxId' && plaidLinks[index]) && !Object.hasOwn(after, key))) {
             throw new Error('An added transaction changed after cleanup. Restore stopped to protect your newer changes.')
+          }
+          const link = plaidLinks[index]
+          if (link) {
+            const imported = link.data()
+            if (imported?.type !== 'plaid_statement_link' || imported.linkedStatementId !== refs[index].id) {
+              throw new Error('The saved Plaid link changed. Restore stopped.')
+            }
+            transaction.update(link.ref, { type: 'card_spend', linkedStatementId: deleteField() })
           }
           transaction.delete(refs[index])
           return
@@ -157,7 +227,18 @@ export function useActivities(uid, year) {
 
   async function removeActivity(id) {
     if (isDemoUid(uid)) return demoDb.remove('activities', id)
-    await deleteDoc(doc(db, 'users', uid, 'activities', id))
+    const ref = doc(db, 'users', uid, 'activities', id)
+    await runTransaction(db, async transaction => {
+      const current = (await transaction.get(ref)).data()
+      if (current?.source === 'bank_statement' && current.plaidTxId) {
+        const linkRef = doc(db, 'users', uid, 'activities', `plaid_${encodeURIComponent(current.plaidTxId)}`)
+        const link = (await transaction.get(linkRef)).data()
+        if (link?.type === 'plaid_statement_link' && link.linkedStatementId === id) {
+          transaction.update(linkRef, { type: 'card_spend', linkedStatementId: deleteField() })
+        }
+      }
+      transaction.delete(ref)
+    })
   }
 
   async function updateActivity(id, data) {
@@ -184,5 +265,5 @@ export function useActivities(uid, year) {
   const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections }
+  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections }
 }
