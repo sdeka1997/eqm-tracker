@@ -59,10 +59,11 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     const pendingLinkIds = new Set(pending.flatMap(row => linksByRow.get(row.statementMatchKey).map(({ id }) => id)))
     const available = ledger.filter(({ id, statementMatchKey }) => !savedIds.has(id)
       && (!statementMatchKey || pendingLinkIds.has(id)))
-    const items = matchCardStatement(pending, available).map(({ row, candidates, ticketMatch }) => ({
+    const items = matchCardStatement(pending, available).map(({ row, candidates, ticketMatch, uniqueExactMatch }) => ({
       row,
       strong: candidates,
       ticketMatch,
+      uniqueExactMatch,
       candidates: [...new Set([...candidates, ...linksByRow.get(row.statementMatchKey), ...available.filter(activity => {
         if (ticketMatch) return false
         const statementTicket = alaskaTicketNumber(row.notes)
@@ -83,11 +84,12 @@ export default function CardStatementReview({ activities, year, backup, onApply,
       candidateCount.set(candidate.id, (candidateCount.get(candidate.id) || 0) + 1)
     }
   }
-  const items = review.items.map(({ row, strong, candidates, ticketMatch }) => {
+  const items = review.items.map(({ row, strong, candidates, ticketMatch, uniqueExactMatch }) => {
     const key = row.statementMatchKey
     const blocked = rejected[key] || []
+    const existingLinks = review.linksByRow.get(key)
     const available = review.available.filter(activity => sameStatementAmount(row, activity)
-      && (!activity.statementMatchKey || review.linksByRow.get(key).includes(activity))
+      && (!activity.statementMatchKey || existingLinks.includes(activity))
       && (!reserved.has(activity.id) || activity.id === choices[key]))
     const suggested = available.filter(activity => !blocked.includes(activity.id)
       && (candidates.includes(activity) || activity.id === deferred[key]))
@@ -98,8 +100,10 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     const verifiedCard = candidate && (accountKey
       ? candidate.statementAccountKey === accountKey || candidate.cardLast4 === statements[0].accountLast4
       : false)
-    const clearMatch = candidate && suggested.includes(candidate) && candidateCount.get(candidate.id) === 1
-      && (ticketMatch || suggested.length === 1)
+    const hasConflictingLink = existingLinks.some(activity => activity !== candidate)
+    const clearMatch = candidate && suggested.includes(candidate)
+      && ((uniqueExactMatch && !hasConflictingLink)
+        || (candidateCount.get(candidate.id) === 1 && (ticketMatch || suggested.length === 1)))
     const activity = choices[key] === undefined
       ? (verifiedCard && clearMatch ? candidate : undefined)
       : available.find(({ id }) => id === choices[key])

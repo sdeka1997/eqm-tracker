@@ -101,7 +101,19 @@ export function matchCardStatement(rows, activities) {
     candidates: match.candidates.filter(activity => !matchedByTicket.has(activity.id)),
   })
 
-  return available
+  // Count strong claims before the review adds nearby amount-only suggestions.
+  const strongClaims = new Map()
+  for (const { candidates } of available) {
+    for (const { id } of candidates) strongClaims.set(id, (strongClaims.get(id) || 0) + 1)
+  }
+  return available.map(match => {
+    const { row, candidates } = match
+    const [activity] = candidates
+    const uniqueExactMatch = candidates.length === 1 && strongClaims.get(activity.id) === 1
+      && row.date === (activity.postedDate || activity.date)
+      && row.notes.trim().toUpperCase() === activity.notes?.trim().toUpperCase()
+    return { ...match, uniqueExactMatch }
+  })
 }
 
 export function statementCorrection(row, activity) {
