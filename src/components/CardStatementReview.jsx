@@ -112,12 +112,13 @@ export default function CardStatementReview({ activities, year, backup, onApply,
   const readyEntries = lastQueued ? [lastQueued, ...ready.filter(item => item !== lastQueued)] : ready
   const openItems = items.filter(({ activity }) => !activity).map(item => ({
     ...item, suggested: item.suggested.filter(({ id }) => !chosenIds.has(id)),
+    cardConfirmation: chosenIds.has(item.cardConfirmation?.id) ? null : item.cardConfirmation,
   }))
-  const needsDecision = openItems.filter(({ suggested }) => suggested.length)
-  const cardConfirmations = needsDecision.filter(({ cardConfirmation }) => cardConfirmation
-    && !chosenIds.has(cardConfirmation.id))
+  const pendingMatches = openItems.filter(({ suggested }) => suggested.length)
+  const cardConfirmations = pendingMatches.filter(({ cardConfirmation }) => cardConfirmation)
+  const needsDecision = pendingMatches.filter(({ cardConfirmation }) => !cardConfirmation)
   const bankOnly = openItems.filter(({ suggested }) => !suggested.length)
-  const pendingIds = new Set(needsDecision.flatMap(({ suggested }) => suggested.map(({ id }) => id)))
+  const pendingIds = new Set(pendingMatches.flatMap(({ suggested }) => suggested.map(({ id }) => id)))
   const dates = rows.map(row => row.date).sort()
   const unmatchedTracker = review.available.filter(activity => {
     const date = activity.postedDate || activity.date
@@ -308,16 +309,28 @@ export default function CardStatementReview({ activities, year, backup, onApply,
               {cardConfirmations.length.toLocaleString()} clear {cardConfirmations.length === 1 ? 'match needs' : 'matches need'} card confirmation
             </p>
             <p className="text-xs text-slate-600">
-              These ledger entries have no saved card number. If they belong to the card ending in {statements[0].accountLast4},
-              confirm to move them to Ready to apply. Save matches when you’re ready.
+              These ledger entries have no saved card number. Review the suggestions and reject any incorrect pairs.
+              Confirm that the remaining matches belong to card {statements[0].accountLast4} to move them to Ready to apply.
             </p>
             <details className="text-xs text-slate-700">
               <summary className="cursor-pointer">Review these matches</summary>
               <ul className="mt-2 max-h-48 divide-y divide-slate-200 overflow-y-auto">
-                {cardConfirmations.map(({ key, row, cardConfirmation }) => (
-                  <li key={key} className="space-y-0.5 py-2">
-                    <p>{row.date} · {row.notes} · {money.format(row.amount)}</p>
-                    <p className="text-slate-600">Ledger · {describeActivity(cardConfirmation)}</p>
+                {cardConfirmations.map(({ key, row, cardConfirmation, available }) => (
+                  <li key={key} className="min-w-0 space-y-1 break-words py-2">
+                    <p>Statement · {row.date} · {row.notes} · {money.format(row.amount)}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <p className="text-slate-600">Ledger · {describeActivity(cardConfirmation)}</p>
+                      <div className="flex gap-3">
+                        <button type="button" disabled={saving} onClick={() => choose(key, cardConfirmation.id)}
+                          className="font-semibold text-alaska-blue hover:underline">Match</button>
+                        <button type="button" disabled={saving} onClick={() => reject(key, cardConfirmation.id)}
+                          className="text-slate-600 hover:underline">Reject match</button>
+                      </div>
+                    </div>
+                    <StatementMatchSearch label="Find another ledger match" source={row} entries={review.ledger}
+                      excludeId={cardConfirmation.id}
+                      canMatch={candidate => available.includes(candidate) && !chosenIds.has(candidate.id)}
+                      onMatch={candidate => choose(key, candidate.id)} disabled={saving} />
                   </li>
                 ))}
               </ul>
