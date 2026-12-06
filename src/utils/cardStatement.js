@@ -62,7 +62,7 @@ export function alaskaTicketNumber(description) {
   return match ? match[1] + match[2] : null
 }
 
-export function matchCardStatement(rows, activities) {
+export function matchCardStatement(rows, activities, plaidTickets = new Map()) {
   const byAmount = new Map()
   for (const activity of activities) {
     if (activity.type !== 'card_spend' || !activity.date || activity.statementDuplicate) continue
@@ -70,7 +70,7 @@ export function matchCardStatement(rows, activities) {
     if (!byAmount.has(amount)) byAmount.set(amount, [])
     byAmount.get(amount).push({
       activity,
-      ticket: activity.airlineTicketNumber || alaskaTicketNumber(activity.notes),
+      ticket: activity.airlineTicketNumber || alaskaTicketNumber(activity.notes) || plaidTickets.get(activity.id),
       dates: [activity.date, activity.purchaseDate, activity.postedDate].filter(Boolean),
     })
   }
@@ -109,10 +109,10 @@ export function matchCardStatement(rows, activities) {
   return available.map(match => {
     const { row, candidates } = match
     const [activity] = candidates
-    const uniqueExactMatch = candidates.length === 1 && strongClaims.get(activity.id) === 1
-      && row.date === (activity.postedDate || activity.date)
+    const uniqueStrongMatch = candidates.length === 1 && strongClaims.get(activity.id) === 1
+    const uniqueExactMatch = uniqueStrongMatch && row.date === (activity.postedDate || activity.date)
       && row.notes.trim().toUpperCase() === activity.notes?.trim().toUpperCase()
-    return { ...match, uniqueExactMatch }
+    return { ...match, uniqueExactMatch, uniqueTicketMatch: uniqueStrongMatch && !!match.ticketMatch }
   })
 }
 
@@ -141,6 +141,20 @@ export function identifyStatementRows(rows, accountKey = '') {
 
 export function sameStatementAmount(row, activity) {
   return Math.round(row.amount * 100) === Math.round(activity.amount * 100)
+}
+
+export function historicalPlaidTickets(activities, transactions) {
+  const postedById = new Map(transactions.filter(tx => tx.status === 'posted').map(tx => [tx.id, tx]))
+  const tickets = new Map()
+  for (const activity of activities) {
+    if (activity.type !== 'card_spend' || activity.statementDuplicate || !activity.plaidTxId
+      || activity.airlineTicketNumber || alaskaTicketNumber(activity.notes)) continue
+    const tx = postedById.get(activity.plaidTxId)
+    if (!tx || (activity.plaidAccountId && activity.plaidAccountId !== tx.accountId) || !sameStatementAmount(tx, activity)) continue
+    const ticket = alaskaTicketNumber(tx.originalDescription)
+    if (ticket) tickets.set(activity.id, ticket)
+  }
+  return tickets
 }
 
 export function nearbyStatementEntry(row, activity) {

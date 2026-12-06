@@ -1,9 +1,10 @@
 import StatementMatchSearch from './StatementMatchSearch'
 import ReconciliationUpload from './ReconciliationUpload'
 import { useMemo, useRef, useState } from 'react'
-import { alaskaTicketNumber, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, sameStatementAmount, statementCorrection, statementRowIdentity } from '../utils/cardStatement'
+import { alaskaTicketNumber, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, sameStatementAmount, statementCorrection, statementRowIdentity } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
 import { isStatementBillPayment, readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
+import { shiftDate } from '../utils/plaidSync'
 
 const maxReviewWrites = 400
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -12,7 +13,7 @@ function describeActivity(activity) {
   return `${activity.postedDate || activity.date} · ${activity.notes || 'Card spend'} · ${money.format(activity.amount)}`
 }
 
-export default function CardStatementReview({ activities, year, backup, onApply, onRestore, onClose }) {
+export default function CardStatementReview({ activities, year, backup, loadPlaidHistory, onApply, onRestore, onClose }) {
   const [rows, setRows] = useState([])
   const [statements, setStatements] = useState([])
   const [reading, setReading] = useState(false)
@@ -27,8 +28,12 @@ export default function CardStatementReview({ activities, year, backup, onApply,
   const [selectedAdditions, setSelectedAdditions] = useState({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [checkingPlaid, setCheckingPlaid] = useState(false)
+  const [plaidHistory, setPlaidHistory] = useState(null)
+  const [plaidError, setPlaidError] = useState('')
   const [confirmRestoreId, setConfirmRestoreId] = useState(null)
   const accountKey = statements[0]?.accountKey
+  const plaidTickets = useMemo(() => historicalPlaidTickets(activities, plaidHistory?.transactions ?? []), [activities, plaidHistory])
   const review = useMemo(() => {
     const ledger = activities.filter(activity => activity.type === 'card_spend' && activity.date
       && !activity.statementDuplicate
@@ -59,22 +64,23 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     const pendingLinkIds = new Set(pending.flatMap(row => linksByRow.get(row.statementMatchKey).map(({ id }) => id)))
     const available = ledger.filter(({ id, statementMatchKey }) => !savedIds.has(id)
       && (!statementMatchKey || pendingLinkIds.has(id)))
-    const items = matchCardStatement(pending, available).map(({ row, candidates, ticketMatch, uniqueExactMatch }) => ({
+    const items = matchCardStatement(pending, available, plaidTickets).map(({ row, candidates, ticketMatch, uniqueExactMatch, uniqueTicketMatch }) => ({
       row,
       strong: candidates,
       ticketMatch,
       uniqueExactMatch,
+      uniqueTicketMatch,
       candidates: [...new Set([...candidates, ...linksByRow.get(row.statementMatchKey), ...available.filter(activity => {
         if (ticketMatch) return false
         const statementTicket = alaskaTicketNumber(row.notes)
-        const trackerTicket = activity.airlineTicketNumber || alaskaTicketNumber(activity.notes)
+        const trackerTicket = activity.airlineTicketNumber || alaskaTicketNumber(activity.notes) || plaidTickets.get(activity.id)
         return !candidates.includes(activity) && (activity.statementMatchKey === row.statementMatchKey
           || ((!statementTicket || !trackerTicket || statementTicket === trackerTicket)
             && nearbyStatementEntry(row, activity)))
       })])],
     }))
     return { available, ledger, linksByRow, statementRows, items, aligned: statementRows.length - pending.length }
-  }, [rows, activities, accountKey, statements])
+  }, [rows, activities, accountKey, statements, plaidTickets])
 
   const reserved = new Set(Object.values(choices).filter(Boolean))
   const candidateCount = new Map()
@@ -84,7 +90,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
       candidateCount.set(candidate.id, (candidateCount.get(candidate.id) || 0) + 1)
     }
   }
-  const items = review.items.map(({ row, strong, candidates, ticketMatch, uniqueExactMatch }) => {
+  const items = review.items.map(({ row, strong, candidates, ticketMatch, uniqueExactMatch, uniqueTicketMatch }) => {
     const key = row.statementMatchKey
     const blocked = rejected[key] || []
     const existingLinks = review.linksByRow.get(key)
@@ -99,10 +105,11 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     const candidate = strong.length === 1 && strong[0]
     const verifiedCard = candidate && (accountKey
       ? candidate.statementAccountKey === accountKey || candidate.cardLast4 === statements[0].accountLast4
+        || plaidTickets.has(candidate.id)
       : false)
     const hasConflictingLink = existingLinks.some(activity => activity !== candidate)
-    const clearMatch = candidate && suggested.includes(candidate)
-      && ((uniqueExactMatch && !hasConflictingLink)
+    const clearMatch = candidate && suggested.includes(candidate) && !hasConflictingLink
+      && (uniqueExactMatch || (uniqueTicketMatch && plaidTickets.has(candidate.id))
         || (candidateCount.get(candidate.id) === 1 && (ticketMatch || suggested.length === 1)))
     const activity = choices[key] === undefined
       ? (verifiedCard && clearMatch ? candidate : undefined)
@@ -122,6 +129,9 @@ export default function CardStatementReview({ activities, year, backup, onApply,
   const cardConfirmations = pendingMatches.filter(({ cardConfirmation }) => cardConfirmation)
   const needsDecision = pendingMatches.filter(({ cardConfirmation }) => !cardConfirmation)
   const bankOnly = openItems.filter(({ suggested }) => !suggested.length)
+  const canCheckPlaid = loadPlaidHistory && accountKey && (plaidHistory || plaidError
+    || openItems.some(({ row }) => alaskaTicketNumber(row.notes)))
+  const recoveredMatches = ready.filter(({ row, activity }) => alaskaTicketNumber(row.notes) === plaidTickets.get(activity.id)).length
   const pendingIds = new Set(pendingMatches.flatMap(({ suggested }) => suggested.map(({ id }) => id)))
   const dates = rows.map(row => row.date).sort()
   const unmatchedTracker = review.available.filter(activity => {
@@ -136,9 +146,15 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     .filter(({ id }) => !chosenIds.has(id)).map(({ id }) => id)))
   const changes = [
     ...review.available.filter(({ id }) => replacedIds.has(id)).map(activity => ({ activity, data: { statementMatchKey: null } })),
-    ...ready.map(({ activity, row, key }) => ({
-      activity, data: { ...statementCorrection(row, activity), statementMatchKey: key, ...accountFields },
-    })),
+    ...ready.map(({ activity, row, key }) => {
+      const ticket = plaidTickets.get(activity.id)
+      return {
+        activity, data: {
+          ...statementCorrection(row, activity), statementMatchKey: key, ...accountFields,
+          ...(ticket && ticket === alaskaTicketNumber(row.notes) ? { airlineTicketNumber: ticket } : {}),
+        },
+      }
+    }),
     ...unmatchedTracker.filter(({ id }) => exclusions[id] && !replacedIds.has(id)).map(activity => ({
       activity, data: { excludedFromCardPoints: true },
     })),
@@ -202,6 +218,30 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     queuedRowRef.current.scrollIntoView({ block: 'center' })
   }
 
+  async function checkPlaidHistory() {
+    setCheckingPlaid(true)
+    setPlaidError('')
+    try {
+      const startDate = shiftDate(statements[0].start, -7)
+      const endDate = [shiftDate(statements.at(-1).end, 7), new Date().toISOString().slice(0, 10)].sort()[0]
+      const { data } = await loadPlaidHistory({ startDate, endDate })
+      const cardAccounts = (data.accounts || []).filter(account => account.last4 === statements[0].accountLast4)
+      if (cardAccounts.length !== 1) throw new Error('Plaid could not identify a single account for this statement card.')
+      const accountId = cardAccounts[0].id
+      if (data.needsAccountSelection || (data.selectedAccountIds?.length && !data.selectedAccountIds.includes(accountId))) {
+        throw new Error('Select this card in Card Spend → Sync before checking Plaid history.')
+      }
+      setPlaidHistory({
+        transactions: (data.transactions || []).filter(transaction => transaction.accountId === accountId),
+        originalDescriptionsRequested: data.originalDescriptionsRequested,
+      })
+    } catch (error) {
+      setPlaidError(error.message)
+    } finally {
+      setCheckingPlaid(false)
+    }
+  }
+
   async function upload(files) {
     setRows([])
     setStatements([])
@@ -212,6 +252,8 @@ export default function CardStatementReview({ activities, year, backup, onApply,
     setDeferred({})
     setRejected({})
     setExclusions({})
+    setPlaidHistory(null)
+    setPlaidError('')
     setError('')
     if (!files.length) return
     setReading(true)
@@ -295,7 +337,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
           description="Bank of America PDFs for one card, or one prepared CSV"
           busyLabel="Checking statement totals…"
           reading={reading}
-          disabled={saving}
+          disabled={saving || checkingPlaid}
           accept=".pdf,.csv,application/pdf,text/csv"
           multiple
           onChange={event => {
@@ -307,6 +349,20 @@ export default function CardStatementReview({ activities, year, backup, onApply,
       </div>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {rows.length > 0 && <>
+        {canCheckPlaid && (
+          <div className="space-y-1">
+            <button type="button" disabled={saving || checkingPlaid || !!plaidHistory} onClick={checkPlaidHistory}
+              className="text-xs font-semibold text-alaska-blue hover:underline disabled:opacity-60">
+              {checkingPlaid ? 'Checking Plaid for ticket numbers…' : plaidHistory ? 'Checked Plaid for ticket numbers' : 'Check Plaid for ticket numbers'}
+            </button>
+            {plaidError && <p role="alert" className="text-xs text-red-700">{plaidError}</p>}
+            {plaidHistory && <p role="status" className="text-xs text-slate-600">
+              Plaid provided {plaidTickets.size.toLocaleString()} {plaidTickets.size === 1 ? 'ticket number' : 'ticket numbers'} for existing ledger entries.
+              {' '}{recoveredMatches.toLocaleString()} {recoveredMatches === 1 ? 'match is' : 'matches are'} ready to save using those numbers.
+              {!plaidHistory.originalDescriptionsRequested && ' The Plaid server update is required to check the original bank descriptions.'}
+            </p>}
+          </div>
+        )}
         {cardConfirmations.length > 0 && (
           <section aria-label="Confirm the statement card" className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
             <p className="font-semibold text-slate-800">
@@ -486,7 +542,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
               <p>Saving replaces the last review backup.</p>
               {changeCount > maxReviewWrites && <p role="alert">Save up to {maxReviewWrites} changes per review. Choose fewer statements.</p>}
             </div>
-            <button type="button" disabled={saving || backup === undefined || changeCount > maxReviewWrites} onClick={apply}
+            <button type="button" disabled={saving || checkingPlaid || backup === undefined || changeCount > maxReviewWrites} onClick={apply}
               className="rounded-xl bg-alaska-blue px-4 py-2 font-semibold text-white disabled:opacity-40">
               {saving ? 'Saving…' : ready.length ? `Save ${ready.length} ${ready.length === 1 ? 'match' : 'matches'}${transactionEdits ? ' and apply edits' : ''}` : `Apply ${transactionEdits} ${transactionEdits === 1 ? 'edit' : 'edits'}`}
             </button>
@@ -501,7 +557,7 @@ export default function CardStatementReview({ activities, year, backup, onApply,
               <div className="space-y-2">
                 <p>Restore the fields changed by the last cleanup?</p>
                 <div className="flex flex-wrap gap-3">
-                  <button type="button" disabled={saving} onClick={restore} className="font-semibold text-alaska-blue hover:underline disabled:opacity-40">Confirm restore</button>
+                  <button type="button" disabled={saving || checkingPlaid} onClick={restore} className="font-semibold text-alaska-blue hover:underline disabled:opacity-40">Confirm restore</button>
                   <button type="button" disabled={saving} onClick={() => setConfirmRestoreId(null)} className="text-slate-600 hover:underline">Cancel</button>
                 </div>
               </div>

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch, runTransaction } from 'firebase/firestore'
-import { db } from '../firebase'
+import { db, getPlaidTransactions } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
 import AppearanceToggle from './AppearanceToggle'
 import TierProgress from './TierProgress'
@@ -576,7 +576,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')} />
               )}
               {modal === 'card-review' && (
-                <CardStatementReview activities={allActivities} year={year} backup={statementBackup} onApply={(changes, id) => applyCorrections(changes, id, 'cardStatementBackup')} onRestore={id => restoreCorrections(id, 'cardStatementBackup')} onClose={() => setModal(null)} />
+                <CardStatementReview activities={allActivities} year={year} backup={statementBackup}
+                  loadPlaidHistory={plaidConnected ? getPlaidTransactions : undefined}
+                  onApply={(changes, id) => applyCorrections(changes, id, 'cardStatementBackup')}
+                  onRestore={id => restoreCorrections(id, 'cardStatementBackup')} onClose={() => setModal(null)} />
               )}
               {modal === 'flight' && (
                 <FlightForm

@@ -1,6 +1,6 @@
 const lookbackDays = 14
 
-function shiftDate(date, days) {
+export function shiftDate(date, days) {
   return new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10)
 }
 

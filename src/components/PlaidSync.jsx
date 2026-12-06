@@ -4,12 +4,11 @@ import Spinner from './Spinner'
 import { usePlaidLink } from 'react-plaid-link'
 import { httpsCallable } from 'firebase/functions'
 import { doc, onSnapshot } from 'firebase/firestore'
-import { functions, db } from '../firebase'
+import { functions, db, getPlaidTransactions } from '../firebase'
 import { alaskaTicketNumber, plaidStatementCandidates } from '../utils/cardStatement'
 
 const createLinkToken   = httpsCallable(functions, 'createPlaidLinkToken')
 const exchangeToken     = httpsCallable(functions, 'exchangePlaidPublicToken')
-const getTransactions   = httpsCallable(functions, 'getPlaidTransactions')
 const selectAccount     = httpsCallable(functions, 'selectPlaidAccount')
 const disconnect        = httpsCallable(functions, 'disconnectPlaid')
 
@@ -100,7 +99,7 @@ export default function PlaidSync({
   async function handleFetchAccounts() {
     setSyncing(true)
     try {
-      const { data } = await getTransactions({ accountsOnly: true })
+      const { data } = await getPlaidTransactions({ accountsOnly: true })
       const fetched = data.accounts || []
       if (fetched.length === 0) { setAccounts([]); return }
       if (fetched.length === 1) {
@@ -141,7 +140,7 @@ export default function PlaidSync({
     setStatus(null)
     try {
       const backupId = statementBackup?.id ?? null
-      const { data } = await getTransactions({ startDate: cutoff || undefined })
+      const { data } = await getPlaidTransactions({ startDate: cutoff || undefined })
       const fetchedAccounts = data.accounts || []
       const returnedIds = new Set(fetchedAccounts.map(account => account.id))
       if (data.needsAccountSelection || !selectedAccountIds.length || selectedAccountIds.some(id => !returnedIds.has(id))

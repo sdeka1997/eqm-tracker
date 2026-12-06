@@ -132,6 +132,7 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
     transactions: allTransactions,
     accounts,
     selectedAccountIds,
+    originalDescriptionsRequested: true,
     range: { start, end },
   }
 })
