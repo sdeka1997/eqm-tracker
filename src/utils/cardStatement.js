@@ -103,16 +103,24 @@ export function matchCardStatement(rows, activities, plaidTickets = new Map()) {
 
   // Count strong claims before the review adds nearby amount-only suggestions.
   const strongClaims = new Map()
-  for (const { candidates } of available) {
+  const postingDateClaims = new Map()
+  const matchesWithPostingDates = available.map(match => {
+    const { row, candidates } = match
     for (const { id } of candidates) strongClaims.set(id, (strongClaims.get(id) || 0) + 1)
-  }
-  return available.map(match => {
+    const sameDayMerchant = candidates.filter(activity => row.date === (activity.postedDate || activity.date)
+      && sameMerchant(row.notes, activity.notes))
+    for (const { id } of sameDayMerchant) postingDateClaims.set(id, (postingDateClaims.get(id) || 0) + 1)
+    return { match, sameDayMerchant }
+  })
+  return matchesWithPostingDates.map(({ match, sameDayMerchant }) => {
     const { row, candidates } = match
     const [activity] = candidates
     const uniqueStrongMatch = candidates.length === 1 && strongClaims.get(activity.id) === 1
     const uniqueExactMatch = uniqueStrongMatch && row.date === (activity.postedDate || activity.date)
       && row.notes.trim().toUpperCase() === activity.notes?.trim().toUpperCase()
-    return { ...match, uniqueExactMatch, uniqueTicketMatch: uniqueStrongMatch && !!match.ticketMatch }
+    const sameDayAirlineMatch = !match.ticketMatch && alaskaTicketNumber(row.notes) && sameDayMerchant.length === 1
+      && postingDateClaims.get(sameDayMerchant[0].id) === 1 ? sameDayMerchant[0] : null
+    return { ...match, uniqueExactMatch, uniqueTicketMatch: uniqueStrongMatch && !!match.ticketMatch, sameDayAirlineMatch }
   })
 }
 

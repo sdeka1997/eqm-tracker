@@ -33,6 +33,21 @@ test('a matching purchase date alone does not count as an exact posting date', (
   assert.equal(match.uniqueExactMatch, false)
 })
 
+test('unique Alaska posting dates take priority even when a purchase date overlaps', () => {
+  const first = { date: '2026-09-16', purchaseDate: '2026-09-14', amount: -5.60, notes: 'ALASKA AIR 0271234567890' }
+  const second = { ...first, date: '2026-09-19', purchaseDate: first.date, notes: 'ALASKA AIR 0271234567891' }
+  const ledger = [first, second].map((row, id) => ({
+    id, type: 'card_spend', date: row.date, amount: row.amount, notes: 'Alaska Airlines',
+  }))
+
+  const matches = matchCardStatement([first, second], ledger)
+  assert.deepEqual(matches.map(match => match.sameDayAirlineMatch?.id), [0, 1])
+  assert.equal(matches[1].candidates.length, 2)
+
+  const [unrelatedTicket] = matchCardStatement([first], [{ ...ledger[0], airlineTicketNumber: '0271234567891' }])
+  assert.equal(unrelatedTicket.sameDayAirlineMatch, null)
+})
+
 test('historical Plaid ticket numbers resolve same-day refunds by their existing transaction IDs', () => {
   const date = '2026-09-07'
   const amount = -62.18
@@ -46,6 +61,8 @@ test('historical Plaid ticket numbers resolve same-day refunds by their existing
     id: `tx-${index}`, accountId: 'card', status: 'posted', amount, originalDescription: row.notes,
   }))
   assert.deepEqual(matchCardStatement(rows, activities).map(({ candidates }) => candidates.length), [2, 2])
+  assert(matchCardStatement(rows, activities).every(match => match.sameDayAirlineMatch === null))
+  assert(matchCardStatement(rows, activities.slice(0, 1)).every(match => match.sameDayAirlineMatch === null))
   const recovered = historicalPlaidTickets(activities, history)
   const matches = matchCardStatement(rows, activities, recovered)
   assert.deepEqual(matches.map(({ candidates, uniqueTicketMatch }) => [candidates[0]?.id, uniqueTicketMatch]), [

@@ -64,12 +64,13 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
     const pendingLinkIds = new Set(pending.flatMap(row => linksByRow.get(row.statementMatchKey).map(({ id }) => id)))
     const available = ledger.filter(({ id, statementMatchKey }) => !savedIds.has(id)
       && (!statementMatchKey || pendingLinkIds.has(id)))
-    const items = matchCardStatement(pending, available, plaidTickets).map(({ row, candidates, ticketMatch, uniqueExactMatch, uniqueTicketMatch }) => ({
+    const items = matchCardStatement(pending, available, plaidTickets).map(({ row, candidates, ticketMatch, uniqueExactMatch, uniqueTicketMatch, sameDayAirlineMatch }) => ({
       row,
       strong: candidates,
       ticketMatch,
       uniqueExactMatch,
       uniqueTicketMatch,
+      sameDayAirlineMatch,
       candidates: [...new Set([...candidates, ...linksByRow.get(row.statementMatchKey), ...available.filter(activity => {
         if (ticketMatch) return false
         const statementTicket = alaskaTicketNumber(row.notes)
@@ -90,7 +91,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
       candidateCount.set(candidate.id, (candidateCount.get(candidate.id) || 0) + 1)
     }
   }
-  const items = review.items.map(({ row, strong, candidates, ticketMatch, uniqueExactMatch, uniqueTicketMatch }) => {
+  const items = review.items.map(({ row, strong, candidates, ticketMatch, uniqueExactMatch, uniqueTicketMatch, sameDayAirlineMatch }) => {
     const key = row.statementMatchKey
     const blocked = rejected[key] || []
     const existingLinks = review.linksByRow.get(key)
@@ -102,14 +103,14 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
       .sort((a, b) => Number(strong.includes(b)) - Number(strong.includes(a))
         || Math.abs(Date.parse(a.postedDate || a.date) - Date.parse(row.date))
           - Math.abs(Date.parse(b.postedDate || b.date) - Date.parse(row.date)))
-    const candidate = strong.length === 1 && strong[0]
+    const candidate = sameDayAirlineMatch || (strong.length === 1 && strong[0])
     const verifiedCard = candidate && (accountKey
       ? candidate.statementAccountKey === accountKey || candidate.cardLast4 === statements[0].accountLast4
         || plaidTickets.has(candidate.id)
       : false)
     const hasConflictingLink = existingLinks.some(activity => activity !== candidate)
     const clearMatch = candidate && suggested.includes(candidate) && !hasConflictingLink
-      && (uniqueExactMatch || (uniqueTicketMatch && plaidTickets.has(candidate.id))
+      && (uniqueExactMatch || sameDayAirlineMatch || (uniqueTicketMatch && plaidTickets.has(candidate.id))
         || (candidateCount.get(candidate.id) === 1 && (ticketMatch || suggested.length === 1)))
     const activity = choices[key] === undefined
       ? (verifiedCard && clearMatch ? candidate : undefined)
