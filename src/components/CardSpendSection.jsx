@@ -6,7 +6,6 @@ import { useEscapeClose } from '../hooks/useEscapeClose'
 import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
-import StatusPointAmounts from './StatusPointAmounts'
 import { isBankImport, isStatementBacked } from '../utils/statementCoverage'
 
 const cardMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' })
@@ -226,7 +225,7 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
           </div>
         ) : (
         <div className="space-y-2">
-          {visibleMonths.map(({ key, close, items: monthItems, spend, earned, live, planned }) => {
+          {visibleMonths.map(({ key, close, items: monthItems, spend, points }) => {
             const items = [...monthItems].sort((a, b) => (b.type === 'card_projection') - (a.type === 'card_projection'))
             const overdueCount = items.filter(a => a.type === 'card_projection' && isProjectionOverdue(a, today)).length
             const isOpen = expanded === key || (expanded === null && key === visibleMonths[0].key)
@@ -235,9 +234,9 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
               <div key={key} className="border border-slate-100 rounded-xl overflow-hidden">
                 <button
                   onClick={() => setExpanded(isOpen ? '' : key)}
-                  className="w-full flex items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50 transition-colors text-left"
+                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 transition-colors text-left"
                 >
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <div className="flex items-center gap-3">
                     <span className="text-sm font-semibold text-slate-800">{close ? cardMonthFormat.format(new Date(close)) : 'No date'}</span>
                     {spend > 0 && (
                       <span className="text-xs text-slate-400">
@@ -249,7 +248,7 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
                     )}
                   </div>
                   <div className="flex items-center gap-3">
-                    <StatusPointAmounts earned={earned - live} live={live} planned={planned} className="text-sm font-bold text-alaska-blue" />
+                    <span className="whitespace-nowrap text-sm font-bold text-alaska-blue">{points > 0 ? '+' : ''}{points.toLocaleString()} SP</span>
                     <span className="text-slate-300 text-xs">{isOpen ? '▲' : '▼'}</span>
                   </div>
                 </button>
@@ -292,7 +291,16 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
                           </div>
                           <div className="text-xs text-slate-400">
                             {a.date}
-                            {isStatementBacked(a) && <span> · Verified statement</span>}
+                            {isStatementBacked(a) && (
+                              <span className="ml-1.5 inline-flex align-middle text-alaska-blue" role="img"
+                                aria-label="Verified by bank statement" title="Verified by bank statement">
+                                <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none"
+                                  stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                                  <circle cx="8" cy="8" r="6.25" />
+                                  <path d="m5.2 8 1.9 1.9 3.7-3.7" />
+                                </svg>
+                              </span>
+                            )}
                             {a.excludedFromCardPoints && <span> · {a.statementDuplicate ? 'Duplicate · Excluded from SP' : 'Excluded from SP'}</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to ${a.plannedAs.notes || 'projected spend'}`}>✓</span>}
                           </div>
