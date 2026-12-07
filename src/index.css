@@ -7,6 +7,10 @@ body {
   color: #1e293b;
 }
 
+.dashboard-dialog:has([data-wide-review]:not([hidden] *)) {
+  @apply max-w-2xl;
+}
+
 @keyframes swipe-card-enter {
   from { transform: scale(0.96) translateY(4px); }
   to   { transform: scale(1) translateY(0); }

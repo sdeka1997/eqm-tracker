@@ -184,7 +184,7 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
 
   const compactUpload = Boolean(report) || reading === 'replacement'
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-wide-review={comparison || reading === 'replacement' ? '' : undefined}>
       <div className={compactUpload ? 'flex items-center gap-2' : undefined}>
         {compactUpload && <span className="min-w-0 flex-1 truncate text-xs text-slate-600" title={report?.fileName}>{report?.fileName}</span>}
         <ReconciliationUpload

@@ -103,7 +103,7 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
   }
 
   return (
-    <div className="space-y-4 text-sm">
+    <div className="space-y-4 text-sm" data-wide-review={plan?.periods.length > 0 || verification?.replacing ? '' : undefined}>
       <div className={compactUpload ? 'flex justify-end' : undefined}>
         <ReconciliationUpload label={compactUpload ? 'Change statements' : 'Choose statements'}
           description="Bank of America PDFs for one card"

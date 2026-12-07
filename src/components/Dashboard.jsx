@@ -565,7 +565,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {/* Modal */}
       {modal && modal !== 'setup' && (
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
-          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
+          <div className={`dashboard-dialog bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
               {(['reconciliation', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal)
                 || (modal === 'card-review' && statementImportSource)) && (
@@ -584,8 +584,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'plaid'      && '💳 Sync Atmos Card'}
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
-                {modal === 'reconciliation' && 'Audit Alaska activity'}
-                {modal === 'card-review' && 'Import bank statements'}
+                {modal === 'reconciliation' && <><span aria-hidden="true">🔍</span> Audit Alaska activity</>}
+                {modal === 'card-review' && <><span aria-hidden="true">📄</span> Import bank statements</>}
                 {modal === 'card-csv-review' && 'Review statement CSV'}
                 {['fix-data', 'statement-fix'].includes(modal) && 'Fix data'}
               </h2>
