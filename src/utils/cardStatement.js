@@ -172,6 +172,63 @@ export function nearbyStatementEntry(row, activity) {
         Math.abs(Date.parse(date) - Date.parse(bankDate)) <= 7 * 86400000))
 }
 
+function describePlaidTicketLookup(activity, tx, expectedTicket) {
+  const savedTicket = activity.airlineTicketNumber || alaskaTicketNumber(activity.notes)
+  if (savedTicket) return savedTicket === expectedTicket ? 'Expected ticket already saved' : 'Different ticket already saved'
+  if (!activity.plaidTxId) return 'Ledger entry has no Plaid transaction ID'
+  if (!tx) return 'Saved ID absent from Plaid history for this card and period'
+  if (tx.status !== 'posted') return 'Plaid transaction was still pending'
+  if (activity.plaidAccountId && activity.plaidAccountId !== tx.accountId) return 'Plaid account ID differs from saved account ID'
+  if (!sameStatementAmount(tx, activity)) return 'Plaid amount differs from ledger amount'
+  const description = tx.originalDescription?.trim()
+  if (!description) return 'Plaid response had no description'
+  const ticket = alaskaTicketNumber(description)
+  if (ticket) return ticket === expectedTicket ? 'Expected ticket returned, pair still in review' : 'Different ticket returned'
+  const digitRuns = description.match(/\d+/g) || []
+  if (!digitRuns.length) return 'Returned description contains no digits'
+  const lengths = digitRuns.map(digits => `${digits.length}${digits.startsWith('027') ? ' (027 prefix)' : ''}`)
+  return `Returned description has no recognized ticket (digit group lengths ${lengths.join(', ')})`
+}
+
+export function plaidTicketReport({ rows, ledger, activities, transactions, ready, recoveredTickets, originalDescriptionsRequested }) {
+  const transactionsById = new Map(transactions.map(tx => [tx.id, tx]))
+  const readyByRow = new Map(ready.map(({ row, activity }) => [row.statementMatchKey, activity]))
+  const usedTickets = new Set(ready.filter(({ row, activity }) =>
+    alaskaTicketNumber(row.notes) === recoveredTickets.get(activity.id)).map(({ activity }) => activity.id))
+  const missing = []
+  for (const row of rows) {
+    const ticket = alaskaTicketNumber(row.notes)
+    if (!ticket) continue
+    const staged = readyByRow.get(row.statementMatchKey)
+    const stagedTicket = staged && (staged.airlineTicketNumber || alaskaTicketNumber(staged.notes) || recoveredTickets.get(staged.id))
+    if (stagedTicket === ticket) continue
+    const returned = transactions.filter(tx => alaskaTicketNumber(tx.originalDescription) === ticket && sameStatementAmount(row, tx))
+    const candidates = ledger.filter(activity => nearbyStatementEntry(row, activity) && sameMerchant(row.notes, activity.notes))
+    missing.push(`${row.date} · ${row.amount.toFixed(2)} USD · ticket …${ticket.slice(-4)} · ${returned.length} Plaid rows with this ticket and amount`)
+    for (const activity of candidates) {
+      const reason = describePlaidTicketLookup(activity, transactionsById.get(activity.plaidTxId), ticket)
+      missing.push(`  Ledger ${activity.postedDate || activity.date} · ${reason}`)
+    }
+    if (!candidates.length) missing.push('  No nearby Alaska ledger entry with this amount')
+  }
+  const unused = activities.filter(({ id }) => recoveredTickets.has(id) && !usedTickets.has(id)).map(activity => {
+    const ticket = recoveredTickets.get(activity.id)
+    const pending = rows.filter(row => alaskaTicketNumber(row.notes) === ticket && sameStatementAmount(row, activity))
+    return `  Ledger ${activity.postedDate || activity.date} · ${activity.amount.toFixed(2)} USD · ticket …${ticket.slice(-4)} · ${pending.length} pending statement rows with this ticket and amount`
+  })
+  return [
+    'Plaid ticket lookup report',
+    originalDescriptionsRequested ? 'Original bank descriptions requested from Plaid' : 'Server did not confirm a request for original bank descriptions',
+    `${recoveredTickets.size} recovered ledger ticket numbers · ${usedTickets.size} staged statement matches using those numbers`,
+    '',
+    'Statement entries without a staged ticket match',
+    ...(missing.length ? missing : ['  None']),
+    '',
+    'Recovered ledger tickets without a staged match',
+    ...(unused.length ? unused : ['  None']),
+  ].join('\n')
+}
+
 export function statementRowIdentity(key) {
   if (!key) return null
   const [signature, occurrence] = JSON.parse(key)

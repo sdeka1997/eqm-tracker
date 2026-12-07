@@ -1,7 +1,7 @@
 import StatementMatchSearch from './StatementMatchSearch'
 import ReconciliationUpload from './ReconciliationUpload'
 import { useMemo, useRef, useState } from 'react'
-import { alaskaTicketNumber, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, sameStatementAmount, statementCorrection, statementRowIdentity } from '../utils/cardStatement'
+import { alaskaTicketNumber, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, plaidTicketReport, sameStatementAmount, statementCorrection, statementRowIdentity } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
 import { isStatementBillPayment, readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
 import { shiftDate } from '../utils/plaidSync'
@@ -31,6 +31,8 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
   const [checkingPlaid, setCheckingPlaid] = useState(false)
   const [plaidHistory, setPlaidHistory] = useState(null)
   const [plaidError, setPlaidError] = useState('')
+  const [plaidReport, setPlaidReport] = useState('')
+  const [plaidReportStatus, setPlaidReportStatus] = useState('')
   const [confirmRestoreId, setConfirmRestoreId] = useState(null)
   const accountKey = statements[0]?.accountKey
   const plaidTickets = useMemo(() => historicalPlaidTickets(activities, plaidHistory?.transactions ?? []), [activities, plaidHistory])
@@ -243,6 +245,23 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
     }
   }
 
+  async function copyPlaidReport() {
+    const report = plaidTicketReport({
+      rows: review.items.map(({ row }) => row), ledger: review.available, activities,
+      transactions: plaidHistory.transactions, originalDescriptionsRequested: plaidHistory.originalDescriptionsRequested,
+      ready, recoveredTickets: plaidTickets,
+    })
+    setPlaidReportStatus('')
+    try {
+      await navigator.clipboard.writeText(report)
+      setPlaidReportStatus('Copied ticket lookup report.')
+      setPlaidReport('')
+    } catch {
+      setPlaidReport(report)
+      setPlaidReportStatus('Select and copy the report below.')
+    }
+  }
+
   async function upload(files) {
     setRows([])
     setStatements([])
@@ -255,6 +274,8 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
     setExclusions({})
     setPlaidHistory(null)
     setPlaidError('')
+    setPlaidReport('')
+    setPlaidReportStatus('')
     setError('')
     if (!files.length) return
     setReading(true)
@@ -357,11 +378,19 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
               {checkingPlaid ? 'Checking Plaid for ticket numbers…' : plaidHistory ? 'Checked Plaid for ticket numbers' : 'Check Plaid for ticket numbers'}
             </button>
             {plaidError && <p role="alert" className="text-xs text-red-700">{plaidError}</p>}
-            {plaidHistory && <p role="status" className="text-xs text-slate-600">
-              Plaid provided {plaidTickets.size.toLocaleString()} {plaidTickets.size === 1 ? 'ticket number' : 'ticket numbers'} for existing ledger entries.
-              {' '}{recoveredMatches.toLocaleString()} {recoveredMatches === 1 ? 'match is' : 'matches are'} ready to save using those numbers.
-              {!plaidHistory.originalDescriptionsRequested && ' The Plaid server update is required to check the original bank descriptions.'}
-            </p>}
+            {plaidHistory && <>
+              <p role="status" className="text-xs text-slate-600">
+                Plaid provided {plaidTickets.size.toLocaleString()} {plaidTickets.size === 1 ? 'ticket number' : 'ticket numbers'} for existing ledger entries.
+                {' '}{recoveredMatches.toLocaleString()} {recoveredMatches === 1 ? 'match is' : 'matches are'} ready to save using those numbers.
+                {!plaidHistory.originalDescriptionsRequested && ' The Plaid server update is required to check the original bank descriptions.'}
+              </p>
+              <button type="button" className="text-xs font-medium text-alaska-blue hover:underline" onClick={copyPlaidReport}>
+                Copy ticket lookup report
+              </button>
+              {plaidReportStatus && <p role="status" className="text-xs text-slate-600">{plaidReportStatus}</p>}
+              {plaidReport && <textarea readOnly value={plaidReport} rows={6} onFocus={event => event.currentTarget.select()}
+                aria-label="Plaid ticket lookup report" className="w-full rounded-md border border-slate-200 bg-white p-2 text-xs text-slate-800" />}
+            </>}
           </div>
         )}
         {cardConfirmations.length > 0 && (

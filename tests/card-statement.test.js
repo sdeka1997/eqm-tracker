@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { historicalPlaidTickets, matchCardStatement } from '../src/utils/cardStatement.js'
+import { historicalPlaidTickets, identifyStatementRows, matchCardStatement, plaidTicketReport } from '../src/utils/cardStatement.js'
 
 const firstCharge = { date: '2026-05-07', notes: 'North Cafe', amount: 6.54 }
 const secondCharge = { ...firstCharge, date: '2026-05-11', notes: 'South Bakery' }
@@ -73,4 +73,31 @@ test('historical Plaid ticket numbers resolve same-day refunds by their existing
   for (const change of [{ id: 'unknown' }, { accountId: 'other' }, { amount: -5.60 }, { status: 'pending' }]) {
     assert.equal(historicalPlaidTickets(activities, [{ ...history[0], ...change }]).size, 0)
   }
+})
+
+test('Plaid ticket report explains lookup gaps and omits full ticket and transaction IDs', () => {
+  const date = '2026-09-07'
+  const [unresolved, recovered] = identifyStatementRows([
+    { date, purchaseDate: date, amount: -62.18, notes: 'ALASKA AIR 0271234567890' },
+    { date, purchaseDate: date, amount: -5.60, notes: 'ALASKA AIR 0271234567891' },
+  ])
+  const activities = [
+    { id: 'legacy', date, amount: -62.18, notes: 'Alaska Airlines' },
+    { id: 'not-returned', date, amount: -62.18, notes: 'Alaska Airlines', plaidTxId: 'private-id-missing' },
+    { id: 'unknown-format', date, amount: -62.18, notes: 'Alaska Airlines', plaidTxId: 'private-id-found' },
+    { id: 'known', date, amount: -5.60, notes: 'Alaska Airlines' },
+  ]
+  const transactions = [{
+    id: 'private-id-found', status: 'posted', amount: -62.18, originalDescription: 'AIR 027/1234567890',
+  }]
+  const report = plaidTicketReport({
+    rows: [unresolved, recovered], ledger: activities, activities, transactions,
+    ready: [{ row: recovered, activity: activities[3] }], recoveredTickets: new Map([['known', '0271234567891']]),
+    originalDescriptionsRequested: true,
+  })
+  assert.match(report, /Ledger entry has no Plaid transaction ID/)
+  assert.match(report, /Saved ID absent from Plaid history/)
+  assert.match(report, /digit group lengths 3 \(027 prefix\), 10/)
+  assert.match(report, /ticket …7890/)
+  assert.doesNotMatch(report, /0271234567890|1234567890|private-id|ticket …7891/)
 })
