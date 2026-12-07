@@ -48,7 +48,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
+  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -120,7 +120,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
   const cardCharges = allActivities.filter(a => a.type === 'card_spend')
-  const allPlaidIds = new Set(cardCharges.map(a => a.plaidTxId).filter(Boolean))
   // Track all imported Flighty IDs across all years for deduplication
   const [allFlightyIds, setAllFlightyIds] = useState(new Set())
   useEffect(() => {
@@ -616,9 +615,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               {!demo && modal === 'plaid' && (
                 <PlaidSync
                   uid={user.uid}
-                  existingPlaidIds={allPlaidIds}
                   cardCharges={cardCharges}
                   statementBackup={statementBackup}
+                  loadLedger={loadPlaidLedger}
                   onAddActivity={importPlaidActivity}
                   onCancel={() => setModal(null)}
                 />

@@ -9,10 +9,11 @@ export function plaidSyncStart(cardCharges, accountIds) {
   let latestLegacy = ''
   for (const charge of cardCharges) {
     if (charge.source === 'bank_statement' || !charge.date) continue
-    if (charge.plaidAccountId && charge.plaidTxId) {
+    const hasPlaidId = charge.plaidTxId || charge.plaidTxAliases?.length
+    if (charge.plaidAccountId && hasPlaidId) {
       const latest = latestByAccount.get(charge.plaidAccountId) || ''
       if (charge.date > latest) latestByAccount.set(charge.plaidAccountId, charge.date)
-    } else if (!charge.plaidTxId && charge.date > latestLegacy) {
+    } else if (!hasPlaidId && charge.date > latestLegacy) {
       latestLegacy = charge.date
     }
   }

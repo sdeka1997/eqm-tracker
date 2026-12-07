@@ -5,7 +5,7 @@ import { usePlaidLink } from 'react-plaid-link'
 import { httpsCallable } from 'firebase/functions'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { functions, db, getPlaidTransactions } from '../firebase'
-import { alaskaTicketNumber, plaidStatementCandidates } from '../utils/cardStatement'
+import { alaskaTicketNumber, plaidOverlapCandidates } from '../utils/cardStatement'
 
 const createLinkToken   = httpsCallable(functions, 'createPlaidLinkToken')
 const exchangeToken     = httpsCallable(functions, 'exchangePlaidPublicToken')
@@ -36,7 +36,7 @@ function isCardFee(tx) {
 }
 
 export default function PlaidSync({
-  uid, existingPlaidIds, cardCharges, statementBackup, onAddActivity, onCancel,
+  uid, cardCharges, statementBackup, loadLedger, onAddActivity, onCancel,
 }) {
   const [connected, setConnected] = useState(null) // null = loading
   const [institution, setInstitution] = useState('')
@@ -139,7 +139,6 @@ export default function PlaidSync({
     setSyncing(true)
     setStatus(null)
     try {
-      const backupId = statementBackup?.id ?? null
       const { data } = await getPlaidTransactions({ startDate: cutoff || undefined })
       const fetchedAccounts = data.accounts || []
       const returnedIds = new Set(fetchedAccounts.map(account => account.id))
@@ -151,9 +150,11 @@ export default function PlaidSync({
         return
       }
       const transactions = data.transactions || []
+      const { ledger, backupId, revision } = await loadLedger()
+      const returnedTransactionIds = new Set(transactions.filter(({ status }) => status === 'posted').map(({ id }) => id))
       const cardLast4ById = new Map((data.accounts || []).map(account => [account.id, account.last4]))
       const entries = []
-      const seen = new Set(existingPlaidIds)
+      const seen = new Set(ledger.flatMap(({ plaidTxId, plaidTxAliases = [] }) => [plaidTxId, ...plaidTxAliases]))
       for (const tx of transactions) {
         if (isPayment(tx) || tx.status === 'pending' || seen.has(tx.id)) continue
         seen.add(tx.id)
@@ -177,14 +178,14 @@ export default function PlaidSync({
           plaidAccountId: tx.accountId,
           source: 'plaid',
         }
-        entries.push({ activity, candidates: plaidStatementCandidates(activity, cardCharges) })
+        entries.push({ activity, candidates: plaidOverlapCandidates(activity, ledger, returnedTransactionIds) })
       }
       entries.sort((a, b) => a.activity.date.localeCompare(b.activity.date))
       if (entries.some(({ candidates }) => candidates.length)) {
         setChoices({})
-        setBatch({ entries, backupId })
+        setBatch({ entries, backupId, revision })
       } else {
-        await saveEntries(entries, {}, backupId)
+        await saveEntries(entries, {}, backupId, revision)
       }
     } catch (err) {
       setStatus({ error: err.message })
@@ -193,22 +194,29 @@ export default function PlaidSync({
     }
   }
 
-  async function saveEntries(entries, selections, backupId) {
+  async function saveEntries(entries, selections, backupId, revision) {
     let saved = 0
+    let linked = 0
     for (const { activity, candidates } of entries) {
       const match = candidates.find(({ id }) => id === selections[activity.plaidTxId])
-      if (await onAddActivity(activity, match, candidates.map(({ id }) => id), backupId)) saved++
+      if (await onAddActivity(activity, match, candidates.map(({ id }) => id), backupId, revision + saved + linked)) {
+        if (match) linked++
+        else saved++
+      }
     }
     setBatch(null)
-    setStatus({ info: saved ? `Saved ${saved} Plaid transactions.` : 'No new Plaid transactions.' })
+    const results = [saved && `Imported ${saved} new ${saved === 1 ? 'transaction' : 'transactions'}.`,
+      linked && `Linked ${linked} to existing ledger entries.`].filter(Boolean)
+    setStatus({ info: results.join(' ') || 'No new Plaid transactions.' })
   }
 
   async function saveReview() {
     setSyncing(true)
     setStatus(null)
     try {
-      await saveEntries(batch.entries, choices, batch.backupId)
+      await saveEntries(batch.entries, choices, batch.backupId, batch.revision)
     } catch (error) {
+      setBatch(null)
       setStatus({ error: error.message })
     } finally {
       setSyncing(false)
@@ -320,8 +328,8 @@ export default function PlaidSync({
 
       {batch ? (
         <section className="space-y-3">
-          <h3 className="font-semibold text-slate-800">Review possible statement duplicates</h3>
-          <p className="text-sm text-slate-600">Confirm each overlap or import it as a separate charge. This sync waits for all decisions.</p>
+          <h3 className="font-semibold text-slate-800">Review transactions already in your ledger</h3>
+          <p className="text-sm text-slate-600">Link each charge to the existing entry if it’s the same transaction, or import it separately.</p>
           {overlaps.map(({ activity, candidates }) => (
             <label key={activity.plaidTxId} className="block space-y-1 rounded-lg border border-slate-200 p-3 text-sm">
               <span className="block">{activity.date} · {activity.notes} · {activity.amount.toFixed(2)}</span>
@@ -336,7 +344,7 @@ export default function PlaidSync({
                 {candidates.map(candidate => (
                   <option key={candidate.id} value={candidate.id}
                     disabled={selectedIds.has(candidate.id) && choices[activity.plaidTxId] !== candidate.id}>
-                    {candidate.date} · {candidate.notes} · {candidate.cardLast4 ? `Card ••${candidate.cardLast4}` : 'Confirm same card'}
+                    Link to {candidate.date} · {candidate.notes} · {candidate.cardLast4 ? `Card ••${candidate.cardLast4}` : 'Confirm same card'}
                   </option>
                 ))}
               </select>

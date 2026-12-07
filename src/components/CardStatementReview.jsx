@@ -1,7 +1,7 @@
 import StatementMatchSearch from './StatementMatchSearch'
 import ReconciliationUpload from './ReconciliationUpload'
 import { useMemo, useRef, useState } from 'react'
-import { alaskaTicketNumber, cardActivityTicketNumber, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, plaidTicketReport, sameStatementAmount, statementCorrection, statementRowIdentity } from '../utils/cardStatement'
+import { alaskaTicketNumber, cardActivityTicketNumber, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, plaidTicketReport, sameStatementAmount, statementCorrection, statementDuplicateGroups, statementRowIdentity } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
 import { isStatementBillPayment, readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
 import { shiftDate } from '../utils/plaidSync'
@@ -25,6 +25,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
   const [deferred, setDeferred] = useState({})
   const [rejected, setRejected] = useState({})
   const [exclusions, setExclusions] = useState({})
+  const [duplicateExclusions, setDuplicateExclusions] = useState({})
   const [selectedAdditions, setSelectedAdditions] = useState({})
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -52,6 +53,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
     }
     const linksByRow = new Map()
     const savedIds = new Set()
+    const alignedMatches = new Map()
     const pending = statementRows.filter(row => {
       const { account, fingerprint } = statementRowIdentity(row.statementMatchKey)
       const entries = (linksByFingerprint.get(fingerprint) || [])
@@ -61,6 +63,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
       const activity = entries.length === 1 && entries[0]
       if (!activity || !sameStatementAmount(row, activity) || statementCorrection(row, activity)) return true
       savedIds.add(activity.id)
+      alignedMatches.set(row.statementMatchKey, activity)
       return false
     })
     const pendingLinkIds = new Set(pending.flatMap(row => linksByRow.get(row.statementMatchKey).map(({ id }) => id)))
@@ -82,7 +85,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
             && nearbyStatementEntry(row, activity)))
       })])],
     }))
-    return { available, ledger, linksByRow, statementRows, items, aligned: statementRows.length - pending.length }
+    return { available, ledger, linksByRow, statementRows, items, alignedMatches, aligned: statementRows.length - pending.length }
   }, [rows, activities, accountKey, statements, plaidTickets])
 
   const reserved = new Set(Object.values(choices).filter(Boolean))
@@ -147,6 +150,13 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
   const accountFields = accountKey ? { statementAccountKey: accountKey, cardLast4: statements[0].accountLast4 } : {}
   const replacedIds = new Set(ready.flatMap(({ key }) => review.linksByRow.get(key)
     .filter(({ id }) => !chosenIds.has(id)).map(({ id }) => id)))
+  const keptMatches = new Map([...review.alignedMatches, ...ready.map(({ key, activity }) => [key, activity])])
+  const duplicateGroups = statementDuplicateGroups(review.statementRows, keptMatches, unmatchedTracker, statements[0])
+  const duplicateCopies = duplicateGroups.flatMap(({ copies }) => copies)
+  const duplicateIds = new Set(duplicateCopies.map(({ id }) => id))
+  const otherUnmatched = unmatchedTracker.filter(({ id }) => !duplicateIds.has(id))
+  const duplicateChanges = duplicateGroups.flatMap(({ keeps, copies }) => copies.filter(({ id }) => duplicateExclusions[id])
+    .map(activity => ({ activity, duplicateKeeps: keeps, data: { statementDuplicate: true, excludedFromCardPoints: true } })))
   const changes = [
     ...review.available.filter(({ id }) => replacedIds.has(id)).map(activity => ({ activity, data: { statementMatchKey: null } })),
     ...ready.map(({ activity, row, key }) => {
@@ -158,9 +168,10 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
         },
       }
     }),
-    ...unmatchedTracker.filter(({ id }) => exclusions[id] && !replacedIds.has(id)).map(activity => ({
+    ...otherUnmatched.filter(({ id }) => exclusions[id] && !replacedIds.has(id)).map(activity => ({
       activity, data: { excludedFromCardPoints: true },
     })),
+    ...duplicateChanges,
   ]
   const additions = bankOnly.filter(({ key }) => selectedAdditions[key] && !review.linksByRow.get(key).length)
     .map(({ row, key }) => ({
@@ -184,6 +195,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
   const before = pointsByMonth(activities)
   const after = pointsByMonth(nextActivities)
   const changedMonths = [...new Set([...before.keys(), ...after.keys()])].filter(date => (before.get(date) || 0) !== (after.get(date) || 0))
+  const pointsDelta = changedMonths.reduce((sum, month) => sum + (after.get(month) || 0) - (before.get(month) || 0), 0)
 
   function choose(key, id) {
     setBatchQueued(0)
@@ -193,6 +205,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
     if (id) {
       setRejected(current => ({ ...current, [key]: (current[key] || []).filter(candidate => candidate !== id) }))
       setExclusions(current => ({ ...current, [id]: false }))
+      setDuplicateExclusions(current => ({ ...current, [id]: false }))
     }
   }
 
@@ -272,6 +285,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
     setDeferred({})
     setRejected({})
     setExclusions({})
+    setDuplicateExclusions({})
     setPlaidHistory(null)
     setPlaidError('')
     setPlaidReport('')
@@ -439,6 +453,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
         {changedMonths.length > 0 && (
           <section className="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <h3 className="font-semibold text-slate-800">Estimated monthly card points after saving</h3>
+            <p className="mt-1 text-xs text-slate-600">Net change {pointsDelta > 0 ? '+' : ''}{pointsDelta.toLocaleString()} SP</p>
             <table className="mt-2 w-full text-left tabular-nums">
               <thead><tr className="text-slate-600"><th scope="col">Month</th><th scope="col">Current SP</th><th scope="col">After SP</th></tr></thead>
               <tbody>
@@ -529,11 +544,50 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
             </div>
           </details>
         ))}
+        {duplicateCopies.length > 0 && (
+          <details className="rounded-xl border border-slate-200 p-3">
+            <summary className="cursor-pointer font-medium">Possible duplicate imports ({duplicateCopies.length})</summary>
+            <p className="mt-2 text-xs text-slate-600">
+              Every statement charge in these groups has a ledger match. Select the extra copies that belong to this card to exclude them from status points.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <button type="button" disabled={saving || duplicateChanges.length === duplicateCopies.length}
+                className="text-xs font-semibold text-alaska-blue hover:underline disabled:opacity-50"
+                onClick={() => setDuplicateExclusions(Object.fromEntries(duplicateCopies.map(({ id }) => [id, true])))}>
+                Stage all {duplicateCopies.length} copies
+              </button>
+              {duplicateChanges.length > 0 && <>
+                <button type="button" disabled={saving} className="text-xs text-slate-600 hover:underline"
+                  onClick={() => setDuplicateExclusions({})}>Clear staged copies</button>
+                <span role="status" className="text-xs text-slate-600">{duplicateChanges.length} staged for exclusion</span>
+              </>}
+            </div>
+            <ul className="mt-2 max-h-80 divide-y divide-slate-200 overflow-y-auto">
+              {duplicateGroups.map(({ rows: statementRows, keeps, copies }) => (
+                <li key={statementRows[0].statementMatchKey} className="space-y-1.5 py-3 text-xs">
+                  {statementRows.map((row, index) => (
+                    <div key={row.statementMatchKey}>
+                      <p className="font-medium">Statement · {describeActivity(row)}</p>
+                      <p className="text-slate-600">Keep · {describeActivity(keeps[index])}</p>
+                    </div>
+                  ))}
+                  {copies.map(activity => (
+                    <label key={activity.id} className="flex items-start gap-2 text-slate-700">
+                      <input type="checkbox" disabled={saving} checked={!!duplicateExclusions[activity.id]}
+                        onChange={event => setDuplicateExclusions(current => ({ ...current, [activity.id]: event.target.checked }))} />
+                      <span>Exclude copy · {describeActivity(activity)}</span>
+                    </label>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         <details className="rounded-xl border border-slate-200 px-3 py-2">
-          <summary className="cursor-pointer font-medium">Ledger transactions without a statement match ({unmatchedTracker.length})</summary>
+          <summary className="cursor-pointer font-medium">Ledger transactions without a statement match ({otherUnmatched.length})</summary>
           <div className="mt-2 max-h-80 divide-y divide-slate-100 overflow-y-auto">
-            {!unmatchedTracker.length && <p className="py-2 text-slate-600">No unmatched ledger transactions within the statement dates.</p>}
-            {unmatchedTracker.map(activity => {
+            {!otherUnmatched.length && <p className="py-2 text-slate-600">No other unmatched ledger transactions within the statement dates.</p>}
+            {otherUnmatched.map(activity => {
               const statementOptions = openItems.filter(({ available }) => available.includes(activity))
               return (
                 <div key={activity.id} className="space-y-2 py-2">
@@ -569,6 +623,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
             <div className="text-xs text-slate-600">
               <p>{transactionEdits ? `${transactionEdits} transaction ${transactionEdits === 1 ? 'edit' : 'edits'}` : 'Match links only'}
                 {changedMonths.length === 0 && ' · No change to monthly points'}</p>
+              {duplicateChanges.length > 0 && <p>{duplicateChanges.length} duplicate {duplicateChanges.length === 1 ? 'copy' : 'copies'} to exclude</p>}
               <p>Saving replaces the last review backup.</p>
               {changeCount > maxReviewWrites && <p role="alert">Save up to {maxReviewWrites} changes per review. Choose fewer statements.</p>}
             </div>

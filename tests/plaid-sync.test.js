@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import plaidAccounts from '../functions/plaidAccounts.js'
-import { hasUnreviewedPlaidOverlap } from '../src/utils/cardStatement.js'
+import { hasUnreviewedPlaidOverlap, plaidOverlapCandidates } from '../src/utils/cardStatement.js'
 import { plaidSyncStart } from '../src/utils/plaidSync.js'
 
 test('stale or partial account selection requires re-selection', () => {
@@ -44,4 +44,16 @@ test('a staged match explains one Plaid charge without blocking a separate state
   assert.equal(hasUnreviewedPlaidOverlap([separate], [plaid]), true)
   assert.equal(hasUnreviewedPlaidOverlap([bond, separate], [plaid]), false)
   assert.equal(hasUnreviewedPlaidOverlap([bond, separate], [plaid, {...plaid, id: 'unexplained'}]), true)
+})
+
+test('a replacement Plaid ID is reviewed while a separate ID still in the feed stays separate', () => {
+  const charge = { type: 'card_spend', date: '2026-10-10', amount: 25, notes: 'Riverside Cafe' }
+  const incoming = { ...charge, cardLast4: '4321', plaidTxId: 'new', plaidOriginalDescription: 'TST*RIVERSIDE CAFE 123' }
+  const historical = { ...charge, id: 'original', plaidTxId: 'old' }
+  assert.deepEqual(plaidOverlapCandidates(incoming, [historical], new Set(['new'])), [historical])
+  assert.deepEqual(plaidOverlapCandidates(incoming, [historical], new Set(['new', 'old'])), [])
+  assert.deepEqual(plaidOverlapCandidates(incoming, [{ ...historical, plaidTxAliases: ['current'] }], new Set(['new', 'current'])), [])
+  assert.deepEqual(plaidOverlapCandidates(incoming, [{ ...historical, cardLast4: '1234' }]), [])
+  assert.deepEqual(plaidOverlapCandidates(incoming, [{ ...historical, plaidOriginalDescription: 'TST*RIVERSIDE CAFE 321' }]), [])
+  assert.deepEqual(plaidOverlapCandidates(incoming, [{ ...historical, amount: -25 }]), [])
 })

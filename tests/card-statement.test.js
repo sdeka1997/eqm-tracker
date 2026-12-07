@@ -1,11 +1,33 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { historicalPlaidTickets, identifyStatementRows, matchCardStatement, plaidTicketReport } from '../src/utils/cardStatement.js'
+import { historicalPlaidTickets, identifyStatementRows, matchCardStatement, plaidTicketReport, statementDuplicateGroups } from '../src/utils/cardStatement.js'
 
 const firstCharge = { date: '2026-05-07', notes: 'North Cafe', amount: 6.54 }
 const secondCharge = { ...firstCharge, date: '2026-05-11', notes: 'South Bakery' }
 const firstEntry = { ...firstCharge, type: 'card_spend', id: 'first' }
 const secondEntry = { ...secondCharge, type: 'card_spend', id: 'second' }
+
+test('same-day refunds can be staged as extra copies once each distinct statement row has a verified match', () => {
+  const card = { accountKey: 'card', accountLast4: '4321' }
+  const charge = { date: '2026-09-01', amount: -24.18, notes: 'Alaska Airlines', type: 'card_spend' }
+  const tickets = ['0271234567890', '0272345678901']
+  const rows = identifyStatementRows(tickets.map(ticket => ({ ...charge, notes: `ALASKA AIR ${ticket} SEATTLE WA` })), card.accountKey)
+  const kept = rows.map((row, index) => ({ ...charge, id: `kept-${index}`, plaidTxId: `new-${index}`, cardLast4: card.accountLast4,
+    plaidOriginalDescription: row.notes }))
+  const copies = rows.map((_, index) => ({ ...charge, id: `extra-${index}`, plaidTxId: `old-${index}` }))
+  const [first, second] = rows
+  const complete = new Map([[first.statementMatchKey, kept[0]], [second.statementMatchKey, kept[1]]])
+  const incomplete = new Map([[first.statementMatchKey, kept[0]]])
+  assert.deepEqual(statementDuplicateGroups(rows, incomplete, copies, card), [])
+  assert.deepEqual(statementDuplicateGroups(rows, complete, [...copies, { ...copies[0], plaidTxId: 'another' }], card), [])
+  assert.deepEqual(statementDuplicateGroups(rows, complete, copies, null), [])
+  assert.deepEqual(statementDuplicateGroups(rows, complete, copies, card), [{ rows, keeps: kept, copies }])
+  const conflictingTicket = { ...copies[0], airlineTicketNumber: '0273456789012' }
+  assert.deepEqual(statementDuplicateGroups(rows, complete, [conflictingTicket], card), [])
+  assert.deepEqual(statementDuplicateGroups(rows, complete, copies.map(copy => ({ ...copy, airlineTicketNumber: tickets[0] })), card), [])
+  assert.deepEqual(statementDuplicateGroups(rows, complete, [{ ...copies[0], cardLast4: '1234' }], card), [])
+  assert.deepEqual(statementDuplicateGroups(rows, complete, [{ ...copies[0], plannedAs: { date: charge.date } }], card), [])
+})
 
 test('one-to-one exact matches survive nearby charges with the same amount', () => {
   const matches = matchCardStatement([firstCharge, secondCharge], [firstEntry, secondEntry])

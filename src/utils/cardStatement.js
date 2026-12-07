@@ -278,6 +278,83 @@ export function plaidStatementCandidates(transaction, activities) {
   })
 }
 
+function postingKey(entry) {
+  return `${entry.postedDate || entry.date}:${Math.round(entry.amount * 100)}`
+}
+
+export function possiblePlaidCopy(incoming, existing) {
+  if (existing.type !== 'card_spend' || existing.statementDuplicate
+    || !existing.date || !incoming.date || postingKey(incoming) !== postingKey(existing)) return false
+  if (incoming.cardLast4 && existing.cardLast4 && incoming.cardLast4 !== existing.cardLast4) return false
+  if (incoming.statementAccountKey && existing.statementAccountKey
+    && incoming.statementAccountKey !== existing.statementAccountKey) return false
+  const incomingTicket = cardActivityTicketNumber(incoming)
+  const existingTicket = cardActivityTicketNumber(existing)
+  if (incomingTicket && existingTicket) return incomingTicket === existingTicket
+  const incomingRaw = descriptionKey(incoming.plaidOriginalDescription || '')
+  const existingRaw = descriptionKey(existing.plaidOriginalDescription || '')
+  if (incomingRaw && existingRaw) return incomingRaw === existingRaw
+  const incomingName = descriptionKey(incoming.plaidMerchantName || incoming.notes || '')
+  const existingName = descriptionKey(existing.plaidMerchantName || existing.notes || '')
+  return !!incomingName && !!existingName && (incomingName === existingName
+    || descriptionKey(statementMatchDescription(incoming)) === descriptionKey(statementMatchDescription(existing)))
+}
+
+export function plaidOverlapCandidates(incoming, activities, returnedIds = new Set()) {
+  return activities.filter(activity => {
+    if (activity.source === 'bank_statement' && !activity.plaidTxId && !activity.plaidTxAliases?.length) {
+      return plaidStatementCandidates(incoming, [activity]).length
+    }
+    return !returnedIds.has(activity.plaidTxId) && !activity.plaidTxAliases?.some(id => returnedIds.has(id))
+      && activity.plaidTxId !== incoming.plaidTxId && possiblePlaidCopy(incoming, activity)
+  })
+}
+
+export function statementDuplicateGroups(rows, retainedByKey, unmatched, card) {
+  if (!card?.accountKey) return []
+  const groups = new Map()
+  for (const row of rows) {
+    if (row.excludedFromCardPoints) continue
+    const key = postingKey(row)
+    if (!groups.has(key)) groups.set(key, { rows: [], copies: [] })
+    groups.get(key).rows.push(row)
+  }
+  for (const activity of unmatched) {
+    if (activity.plaidTxId && !activity.statementMatchKey && !activity.plannedAs && !activity.excludedFromCardPoints) {
+      groups.get(postingKey(activity))?.copies.push(activity)
+    }
+  }
+  return [...groups.values()].flatMap(({ rows: statementRows, copies }) => {
+    if (!copies.length) return []
+    const keeps = statementRows.map(row => retainedByKey.get(row.statementMatchKey))
+    if (keeps.some(activity => !activity?.plaidTxId || activity.excludedFromCardPoints
+      || postingKey(activity) !== postingKey(statementRows[0])
+      || (activity.cardLast4 !== card.accountLast4 && activity.statementAccountKey !== card.accountKey))) return []
+    const keptIds = new Set(keeps.map(({ id }) => id))
+    const keptPlaidIds = new Set(keeps.map(({ plaidTxId }) => plaidTxId))
+    if (keptIds.size !== keeps.length || keptPlaidIds.size !== keeps.length) return []
+    const eligible = copies.filter(copy => !keptPlaidIds.has(copy.plaidTxId)
+      && keeps.some(keep => possiblePlaidCopy(keep, copy)))
+    if (!eligible.length || eligible.length > keeps.length
+      || new Set(eligible.map(({ plaidTxId }) => plaidTxId)).size !== eligible.length) return []
+    // Each proposed copy must have a distinct potential counterpart, even when the UI reviews a whole group.
+    const paired = new Map()
+    function assign(copy, visited) {
+      for (const keep of keeps) {
+        if (visited.has(keep.id) || !possiblePlaidCopy(keep, copy)) continue
+        visited.add(keep.id)
+        if (!paired.has(keep.id) || assign(paired.get(keep.id), visited)) {
+          paired.set(keep.id, copy)
+          return true
+        }
+      }
+      return false
+    }
+    if (!eligible.every(copy => assign(copy, new Set()))) return []
+    return [{ rows: statementRows, keeps, copies: eligible }]
+  })
+}
+
 export function hasUnreviewedPlaidOverlap(changes, activities) {
   const stagedMatches = new Set(changes.filter(({ activity, data }) => activity && data.statementMatchKey)
     .map(({ activity }) => activity.id))
