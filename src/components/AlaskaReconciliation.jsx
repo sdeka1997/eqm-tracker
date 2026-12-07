@@ -15,56 +15,67 @@ function PointComparison({ alaska, tracker }) {
   )
 }
 
-const pointGroups = { flights: 'Flights', card: 'Card spend and bonuses', misc: 'Miscellaneous' }
+const pointGroups = { flights: 'Flights', card: 'Card spend', bonus: 'Card bonuses', misc: 'Miscellaneous' }
+
+function PlaidEstimate({ estimate }) {
+  return (
+    <div className="flex justify-between gap-3 text-slate-600">
+      <dt>Includes Plaid spend after {estimate.statementCutoff || 'each card’s last saved statement'}</dt>
+      <dd className="shrink-0 tabular-nums">{estimate.points.toLocaleString()} SP</dd>
+    </div>
+  )
+}
 
 function StatusTotals({ report, comparison }) {
-  const { end, groups, totals, cardEstimate } = comparison
+  const { end, cardEnd, groups, totals, plaidCompared, plaidLater } = comparison
+  const visibleGroups = groups.filter(row => row.group !== 'bonus' || row.alaska !== 0 || row.current !== 0)
+  const later = visibleGroups.filter(({ after }) => after !== 0)
   return (
     <section className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm" aria-label="Compare status point totals">
       <h3 className="font-semibold text-slate-800">Status point totals</h3>
-      <p className="text-xs text-slate-600">{report.start} to {end} · Alaska credits and tracker estimates for the same dates</p>
+      <p className="text-xs text-slate-600">CSV activity {report.start} to {end}. Card spend is compared through the latest monthly credit.</p>
       <table className="w-full text-right text-xs tabular-nums">
         <thead className="text-slate-600">
           <tr><th scope="col" className="text-left">Category</th><th scope="col">Alaska</th><th scope="col">Tracker</th><th scope="col">Gap</th></tr>
         </thead>
         <tbody>
-          {[...groups, totals].map(row => (
-            <tr key={row.group || 'total'} className={`border-t border-slate-200 ${row.group ? '' : 'font-semibold'}`}>
-              <th scope="row" className="py-1.5 text-left font-medium">{row.group ? pointGroups[row.group] : 'Total'}</th>
-              <td className="pl-2">{row.alaska.toLocaleString()}</td>
-              <td className="pl-2">{row.tracker.toLocaleString()}</td>
-              <td className="pl-2">{row.difference > 0 ? '+' : ''}{row.difference.toLocaleString()}</td>
-            </tr>
-          ))}
+          {[...visibleGroups, totals].map(row => {
+            const missingCardCredit = row.group === 'card' && !cardEnd
+            return (
+              <tr key={row.group || 'total'} className={`border-t border-slate-200 ${row.group ? '' : 'font-semibold'}`}>
+                <th scope="row" className="py-1.5 text-left font-medium">
+                  {row.group ? pointGroups[row.group] : 'Total compared'}
+                  {row.group === 'card' && (
+                    <span className="block font-normal text-slate-600">{cardEnd ? `Through ${cardEnd}` : 'No monthly credit in CSV'}</span>
+                  )}
+                </th>
+                <td className="pl-2">{missingCardCredit ? '—' : row.alaska.toLocaleString()}</td>
+                <td className="pl-2">{missingCardCredit ? '—' : row.tracker.toLocaleString()}</td>
+                <td className="pl-2">{missingCardCredit ? '—' : `${row.difference > 0 ? '+' : ''}${row.difference.toLocaleString()}`}</td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
-      {(cardEstimate.plaidAfterStatement !== 0 || cardEstimate.uncredited !== 0) && (
+      {plaidCompared && plaidCompared.points !== 0 && (
+        <dl className="text-xs"><PlaidEstimate estimate={plaidCompared} /></dl>
+      )}
+      {(later.length > 0 || plaidLater.points !== 0) && (
         <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
-          <p className="font-medium text-slate-800">Included in the tracker estimate above</p>
+          <p className="font-medium text-slate-800">Tracker estimates beyond the comparison</p>
           <dl className="space-y-1">
-            {cardEstimate.plaidAfterStatement !== 0 && (
-              <div className="flex justify-between gap-3">
-                <dt>Plaid spend after {cardEstimate.statementCutoff || 'each card’s last saved statement'}</dt>
-                <dd className="shrink-0 tabular-nums">{cardEstimate.plaidAfterStatement.toLocaleString()} SP</dd>
+            {later.map(({ group, after }) => (
+              <div key={group} className="flex justify-between gap-3">
+                <dt>{pointGroups[group]}{group === 'card' && !cardEnd ? '' : ` after ${group === 'card' ? cardEnd : end}`}</dt>
+                <dd className="shrink-0 tabular-nums">{after.toLocaleString()} SP</dd>
               </div>
-            )}
-            {cardEstimate.uncredited !== 0 && (
-              <div className="flex justify-between gap-3">
-                <dt>{cardEstimate.plaidAfterStatement !== 0 ? 'Other spend' : 'Spend'} in months with no Alaska spend credit in this CSV</dt>
-                <dd className="shrink-0 tabular-nums">{cardEstimate.uncredited.toLocaleString()} SP</dd>
-              </div>
-            )}
+            ))}
+            {plaidLater.points !== 0 && <div className="border-t border-slate-200 pt-1"><PlaidEstimate estimate={plaidLater} /></div>}
           </dl>
         </div>
       )}
       {totals.before !== 0 && (
         <p className="text-xs text-slate-600">Tracker before the CSV period · {totals.before.toLocaleString()} SP</p>
-      )}
-      {groups.some(({ after }) => after !== 0) && (
-        <p className="text-xs text-slate-600">
-          Tracker after {end} · {groups.filter(({ after }) => after !== 0)
-            .map(({ group, after }) => `${pointGroups[group]} ${after > 0 ? '+' : ''}${after.toLocaleString()} SP`).join(' · ')}
-        </p>
       )}
       <p className="text-xs font-medium text-slate-800">Dashboard estimate · {totals.current.toLocaleString()} SP</p>
     </section>
@@ -266,7 +277,10 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <span className="text-sm font-medium text-slate-800">{row.date}</span>
                       <span className={`text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700'
-                        : row.result === 'No Alaska credit in CSV' ? 'text-slate-600' : 'text-amber-700'}`}>{row.result}</span>
+                        : row.result === 'No Alaska credit in CSV' ? 'text-slate-600' : 'text-amber-700'}`}>
+                        {row.result === 'No Alaska credit in CSV' && statusTotals?.cardEnd && row.date > statusTotals.cardEnd
+                          ? 'After latest card credit' : row.result}
+                      </span>
                     </div>
                     <PointComparison alaska={row.points} tracker={row.trackerPoints} />
                     {(row.cardMonth || row.result !== 'Match') && (

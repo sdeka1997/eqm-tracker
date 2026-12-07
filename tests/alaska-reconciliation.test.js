@@ -58,11 +58,12 @@ test('totals compare the CSV dates and account for points before and after the e
 
   const { groups, totals } = compareStatusTotals(report, activities, 2026, '2026-12-07')
   assert.deepEqual(groups[0], { group: 'flights', alaska: 1400, tracker: 1500, difference: 100, before: 0, after: 4172, current: 5672 })
-  assert.deepEqual(groups[1], { group: 'card', alaska: 10006, tracker: 10006, difference: 0, before: 10, after: 0, current: 10016 })
+  assert.deepEqual(groups[1], { group: 'card', alaska: 6, tracker: 6, difference: 0, before: 10, after: 0, current: 16 })
+  assert.deepEqual(groups[2], { group: 'bonus', alaska: 10000, tracker: 10000, difference: 0, before: 0, after: 0, current: 10000 })
   assert.deepEqual(totals, { alaska: 11446, tracker: 11546, difference: 100, before: 10, after: 4172, current: 15728 })
 })
 
-test('the report distinguishes Plaid spend after a statement from other spend without a CSV credit', () => {
+test('card spend ends at its latest monthly credit even when the CSV has later activity', () => {
   const report = {
     start: '2026-01-01',
     end: '2026-12-04',
@@ -81,10 +82,13 @@ test('the report distinguishes Plaid spend after a statement from other spend wi
     { accountLast4: '3182', end: '2026-10-26' },
   ]
 
-  const { totals, cardEstimate } = compareStatusTotals(report, activities, 2026, '2026-12-07', periods)
-  assert.equal(totals.difference, 1489)
-  assert.equal(totals.after, 1601)
-  assert.deepEqual(cardEstimate, { plaidAfterStatement: 408, statementCutoff: '2026-11-26', uncredited: 1081 })
+  const { end, cardEnd, groups, totals, plaidCompared, plaidLater } = compareStatusTotals(report, activities, 2026, '2026-12-07', periods)
+  assert.equal(end, '2026-12-04')
+  assert.equal(cardEnd, '2026-10-31')
+  assert.deepEqual(groups[1], { group: 'card', alaska: 404, tracker: 404, difference: 0, before: 0, after: 3090, current: 3494 })
+  assert.equal(totals.difference, 0)
+  assert.deepEqual(plaidCompared, { points: 0, statementCutoff: null })
+  assert.deepEqual(plaidLater, { points: 2009, statementCutoff: '2026-11-26' })
 })
 
 test('Plaid attribution uses the cutoff for its own card and accounts for carry and refunds', () => {
@@ -103,8 +107,11 @@ test('Plaid attribution uses the cutoff for its own card and accounts for carry 
     { accountLast4: '6410', end: '2026-12-01' },
   ]
 
-  const { totals, cardEstimate } = compareStatusTotals(report, activities, 2026, '2026-12-07', periods)
+  const { cardEnd, totals, plaidCompared, plaidLater } = compareStatusTotals(report, activities, 2026, '2026-12-07', periods)
+  assert.equal(cardEnd, null)
   assert.equal(totals.before, 4)
-  assert.equal(totals.difference, 4)
-  assert.deepEqual(cardEstimate, { plaidAfterStatement: 3, statementCutoff: null, uncredited: 1 })
+  assert.equal(totals.difference, 0)
+  assert.equal(totals.after, 4)
+  assert.equal(plaidCompared, null)
+  assert.deepEqual(plaidLater, { points: 3, statementCutoff: null })
 })

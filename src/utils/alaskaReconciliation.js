@@ -71,7 +71,11 @@ export function parseAlaskaActivity(text) {
     (row.status.toLowerCase() === 'credited' && (row.key || row.kind === 'card' || row.kind === 'bonus'))) }
 }
 
-function explainCardEstimate(report, activities, periods, year, end, beforeMonths, throughMonths) {
+function cardSpendPoints(months) {
+  return months.reduce((total, month) => total + month.spendPoints, 0)
+}
+
+function plaidSpendEstimate(activities, periods, year, start, end, months) {
   const latestByCard = new Map()
   for (const period of periods) {
     const end = latestByCard.get(period.accountLast4)
@@ -81,26 +85,18 @@ function explainCardEstimate(report, activities, periods, year, end, beforeMonth
   const plaidOutside = new Set()
   for (const activity of activities) {
     const cutoff = latestByCard.get(activity.cardLast4)
-    if (cutoff && activity.date > cutoff && activity.date >= report.start && activity.date <= end &&
+    if (cutoff && activity.date > cutoff && activity.date >= start && activity.date <= end &&
       activity.type === 'card_spend' && !activity.excludedFromCardPoints && !isStatementBacked(activity) &&
       (activity.source === 'plaid' || activity.plaidTxId || activity.plaidTxAliases?.length)) {
       cutoffs.add(cutoff)
       plaidOutside.add(activity)
     }
   }
-  const withoutPlaidOutside = plaidOutside.size
-    ? getCardMonths(activities.filter(activity => !plaidOutside.has(activity)), year, end)
-    : throughMonths
-  const sumSpendPoints = months => months.reduce((total, month) => total + month.spendPoints, 0)
-  const creditedMonths = new Set(report.rows.filter(row => row.kind === 'card' && row.date >= report.start && row.date <= end)
-    .map(row => row.date.slice(0, 7)))
-  const monthlyPointsBefore = new Map(beforeMonths.map(month => [month.close, month.spendPoints]))
-  const uncredited = withoutPlaidOutside.filter(month => !creditedMonths.has(month.close.slice(0, 7)))
-    .reduce((total, month) => total + month.spendPoints - (monthlyPointsBefore.get(month.close) || 0), 0)
+  if (!plaidOutside.size) return { points: 0, statementCutoff: null }
+  const withoutPlaidOutside = getCardMonths(activities.filter(activity => !plaidOutside.has(activity)), year, end)
   return {
-    plaidAfterStatement: sumSpendPoints(throughMonths) - sumSpendPoints(withoutPlaidOutside),
+    points: cardSpendPoints(months) - cardSpendPoints(withoutPlaidOutside),
     statementCutoff: cutoffs.size === 1 ? [...cutoffs][0] : null,
-    uncredited,
   }
 }
 
@@ -112,26 +108,39 @@ export function compareStatusTotals(report, activities, year, today = getToday()
   const beforeStart = new Date(Date.parse(report.start) - 86400000).toISOString().slice(0, 10)
   const beforeMonths = getCardMonths(activities, year, beforeStart)
   const throughMonths = getCardMonths(activities, year, end)
-  const before = getStatusBreakdown(yearActivities, beforeMonths, beforeStart)
-  const through = getStatusBreakdown(yearActivities, throughMonths, end)
-  const current = getStatusBreakdown(yearActivities, end === today ? throughMonths : getCardMonths(activities, year, today), today)
-  const alaska = { flights: 0, card: 0, misc: 0 }
+  const currentMonths = end === today ? throughMonths : getCardMonths(activities, year, today)
+  const alaska = { flights: 0, card: 0, bonus: 0, misc: 0 }
+  let cardEnd = null
   for (const row of report.rows) {
     if (row.date < report.start || row.date > end) continue
-    const group = row.kind === 'flight' ? 'flights' : row.kind === 'other' ? 'misc' : 'card'
+    const group = row.kind === 'flight' ? 'flights' : row.kind === 'other' ? 'misc' : row.kind
     alaska[group] += row.points
+    if (group === 'card' && (!cardEnd || row.date > cardEnd)) cardEnd = row.date
   }
+  const cardThroughMonths = cardEnd === end ? throughMonths : cardEnd ? getCardMonths(activities, year, cardEnd) : beforeMonths
+  const trackerAt = (months, date) => {
+    const points = getStatusBreakdown(yearActivities, months, date)
+    const card = cardSpendPoints(months)
+    return { flights: points.flights.earned, card, bonus: points.card.earned - card, misc: points.misc.earned }
+  }
+  const before = trackerAt(beforeMonths, beforeStart)
+  const through = trackerAt(throughMonths, end)
+  through.card = cardSpendPoints(cardThroughMonths)
+  const current = trackerAt(currentMonths, today)
 
   const groups = Object.keys(alaska).map(group => {
-    const tracker = through[group].earned - before[group].earned
+    const tracker = through[group] - before[group]
     return {
       group, alaska: alaska[group], tracker, difference: tracker - alaska[group],
-      before: before[group].earned, after: current[group].earned - through[group].earned, current: current[group].earned,
+      before: before[group], after: current[group] - through[group], current: current[group],
     }
   })
   const totals = Object.fromEntries(['alaska', 'tracker', 'difference', 'before', 'after', 'current']
     .map(field => [field, groups.reduce((sum, group) => sum + group[field], 0)]))
-  return { end, groups, totals, cardEstimate: explainCardEstimate(report, activities, periods, year, end, beforeMonths, throughMonths) }
+  const plaidCompared = cardEnd ? plaidSpendEstimate(activities, periods, year, report.start, cardEnd, cardThroughMonths) : null
+  const laterStart = cardEnd ? new Date(Date.parse(cardEnd) + 86400000).toISOString().slice(0, 10) : report.start
+  const plaidLater = plaidSpendEstimate(activities, periods, year, laterStart, today, currentMonths)
+  return { end, cardEnd, groups, totals, plaidCompared, plaidLater }
 }
 
 export function cardSpendReviewItems(activities, date, today = getToday()) {
