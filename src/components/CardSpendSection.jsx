@@ -194,7 +194,7 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
                 {onReconcile && (
                   <button type="button" onClick={onReconcile}
                     className="text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
-                    Reconcile
+                    <span aria-hidden="true">📄</span> Reconcile
                   </button>
                 )}
               </div>
