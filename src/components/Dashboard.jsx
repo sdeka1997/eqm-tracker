@@ -584,7 +584,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'plaid'      && '💳 Sync Atmos Card'}
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
-                {modal === 'reconciliation' && 'Reconcile with Alaska'}
+                {modal === 'reconciliation' && 'Audit Alaska activity'}
                 {modal === 'card-review' && 'Import bank statements'}
                 {modal === 'card-csv-review' && 'Review statement CSV'}
                 {['fix-data', 'statement-fix'].includes(modal) && 'Fix data'}
