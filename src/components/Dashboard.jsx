@@ -414,7 +414,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   {currentTier ? (
                     <div>
                       <div className="font-bold text-slate-800">{currentTier.name}</div>
-                      <div className="text-xs text-slate-500">Estimated tier</div>
+                      <div className="text-xs text-slate-500">Tier</div>
                     </div>
                   ) : (
                     <div className="font-medium text-slate-400 text-sm">No tier yet</div>
