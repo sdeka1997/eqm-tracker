@@ -1,10 +1,11 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch, runTransaction } from 'firebase/firestore'
-import { db, getPlaidTransactions } from '../firebase'
+import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
 import AppearanceToggle from './AppearanceToggle'
 import TierProgress from './TierProgress'
 import CardStatementReview from './CardStatementReview'
+import StatementImport from './StatementImport'
 import AlaskaReconciliation from './AlaskaReconciliation'
 import FlightSetupModal from './FlightSetupModal'
 import ActivityLog from './ActivityLog'
@@ -48,7 +49,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, allActivities, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections } = useActivities(user.uid, year)
+  const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints,
+    plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
+    applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport } = useActivities(user.uid, year)
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -110,6 +113,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
       setStatementBackup(snap.data()?.cardStatementBackup ?? null)
+      setStatementImportBackup(snap.data()?.statementImportBackup ?? null)
       setAlaskaBackup(snap.data()?.alaskaActivityBackup ?? null)
     })
   }, [user.uid])
@@ -117,6 +121,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   // Watch Plaid connection state
   const [plaidConnected, setPlaidConnected] = useState(false)
   const [statementBackup, setStatementBackup] = useState(undefined)
+  const [statementImportBackup, setStatementImportBackup] = useState(undefined)
   const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
   const cardCharges = allActivities.filter(a => a.type === 'card_spend')
@@ -509,7 +514,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Card spend */}
             <div data-tour="card">
-            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
+            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onStatementProjection={updateStatementProjection} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
@@ -531,10 +536,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {/* Modal */}
       {modal && modal !== 'setup' && (
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
-          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
+          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review', 'card-csv-review'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
-              {['reconciliation', 'card-review'].includes(modal) && (
-                <button type="button" aria-label="Back to reconciliation" onClick={() => setModal('reconcile')}
+              {['reconciliation', 'card-review', 'card-csv-review'].includes(modal) && (
+                <button type="button" aria-label="Back to reconciliation" onClick={() => setModal(modal === 'card-csv-review' ? 'card-review' : 'reconcile')}
                   className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xl text-slate-600 hover:bg-slate-50">
                   <span aria-hidden="true">←</span>
                 </button>
@@ -547,7 +552,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
                 {modal === 'reconcile' && 'Reconcile activity'}
                 {modal === 'reconciliation' && 'Reconcile with Alaska'}
-                {modal === 'card-review' && 'Review bank statement'}
+                {modal === 'card-review' && 'Import bank statements'}
+                {modal === 'card-csv-review' && 'Review statement CSV'}
               </h2>
               <button type="button" aria-label="Close dialog" onClick={() => setModal(null)}
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-500 hover:bg-slate-50">×</button>
@@ -564,7 +570,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     <button type="button" onClick={() => setModal('card-review')}
                       className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
                       <span className="block font-medium text-slate-800">Bank of America statements</span>
-                      <span className="block text-sm text-slate-600">Match posted card transactions using your statements.</span>
+                      <span className="block text-sm text-slate-600">Use statement charges for the dates they cover.</span>
                     </button>
                   )}
                 </div>
@@ -575,8 +581,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')} />
               )}
               {modal === 'card-review' && (
-                <CardStatementReview activities={allActivities} year={year} backup={statementBackup}
-                  loadPlaidHistory={plaidConnected ? getPlaidTransactions : undefined}
+                <StatementImport records={records} year={year} backup={statementImportBackup}
+                  onSave={saveStatementImport} onUndo={undoStatementImport} onLegacyReview={() => setModal('card-csv-review')} />
+              )}
+              {modal === 'card-csv-review' && (
+                <CardStatementReview activities={allActivities} year={year} backup={statementBackup} csvOnly
                   onApply={(changes, id) => applyCorrections(changes, id, 'cardStatementBackup')}
                   onRestore={id => restoreCorrections(id, 'cardStatementBackup')} onClose={() => setModal(null)} />
               )}
@@ -615,7 +624,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               {!demo && modal === 'plaid' && (
                 <PlaidSync
                   uid={user.uid}
-                  cardCharges={cardCharges}
+                  cardCharges={records.filter(activity => activity.type === 'card_spend')}
                   statementBackup={statementBackup}
                   loadLedger={loadPlaidLedger}
                   onAddActivity={importPlaidActivity}

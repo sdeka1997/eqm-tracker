@@ -6,6 +6,7 @@ import { httpsCallable } from 'firebase/functions'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { functions, db, getPlaidTransactions } from '../firebase'
 import { alaskaTicketNumber, plaidOverlapCandidates } from '../utils/cardStatement'
+import { coveredByStatement, coveredPlaidDate } from '../utils/statementCoverage'
 
 const createLinkToken   = httpsCallable(functions, 'createPlaidLinkToken')
 const exchangeToken     = httpsCallable(functions, 'exchangePlaidPublicToken')
@@ -150,7 +151,16 @@ export default function PlaidSync({
         return
       }
       const transactions = data.transactions || []
-      const { ledger, backupId, revision } = await loadLedger()
+      const { ledger, backupId, revision, periods } = await loadLedger()
+      const selectedAccounts = fetchedAccounts.filter(account => selectedAccountIds.includes(account.id))
+      if (periods.length && selectedAccounts.some(account => !account.last4)) {
+        throw new Error('Plaid did not provide the last four digits for a selected card. Its statement coverage cannot be checked.')
+      }
+      if (selectedAccounts.some(account => periods.some(period => period.accountLast4 === account.last4)
+        && fetchedAccounts.filter(other => other.last4 === account.last4).length > 1)) {
+        throw new Error('Two linked cards have the same last four digits. Their statement coverage cannot be distinguished during sync.')
+      }
+      const uncoveredLedger = ledger.filter(activity => !coveredByStatement(activity, periods))
       const returnedTransactionIds = new Set(transactions.filter(({ status }) => status === 'posted').map(({ id }) => id))
       const cardLast4ById = new Map((data.accounts || []).map(account => [account.id, account.last4]))
       const entries = []
@@ -178,14 +188,15 @@ export default function PlaidSync({
           plaidAccountId: tx.accountId,
           source: 'plaid',
         }
-        entries.push({ activity, candidates: plaidOverlapCandidates(activity, ledger, returnedTransactionIds) })
+        if (coveredPlaidDate(activity, periods)) continue
+        entries.push({ activity, candidates: plaidOverlapCandidates(activity, uncoveredLedger, returnedTransactionIds) })
       }
       entries.sort((a, b) => a.activity.date.localeCompare(b.activity.date))
-      if (entries.some(({ candidates }) => candidates.length)) {
+      if (entries.length) {
         setChoices({})
         setBatch({ entries, backupId, revision })
       } else {
-        await saveEntries(entries, {}, backupId, revision)
+        setStatus({ info: 'No new Plaid transactions outside saved statement dates.' })
       }
     } catch (err) {
       setStatus({ error: err.message })
@@ -286,7 +297,7 @@ export default function PlaidSync({
           className="border border-slate-200 rounded-lg px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-alaska-blue"
         />
         <p className="mt-1.5 text-slate-400">
-          The default looks back 14 days from each card’s most recent Plaid import when available. Choose an earlier date to backfill.
+          Plaid estimates spend for dates without a saved statement. Choose an earlier date to backfill.
         </p>
       </div>
 
@@ -328,8 +339,17 @@ export default function PlaidSync({
 
       {batch ? (
         <section className="space-y-3">
-          <h3 className="font-semibold text-slate-800">Review transactions already in your ledger</h3>
-          <p className="text-sm text-slate-600">Link each charge to the existing entry if it’s the same transaction, or import it separately.</p>
+          <h3 className="font-semibold text-slate-800">Review {batch.entries.length} Plaid {batch.entries.length === 1 ? 'transaction' : 'transactions'}</h3>
+          <p className="text-xs text-slate-600">{batch.entries[0].activity.date} to {batch.entries.at(-1).activity.date} · Dates without saved statements</p>
+          <details className="text-xs text-slate-600">
+            <summary className="cursor-pointer">View Plaid transactions</summary>
+            <ul className="mt-2 max-h-52 divide-y divide-slate-100 overflow-auto">
+              {batch.entries.map(({ activity }) => <li key={activity.plaidTxId} className="py-1.5">
+                {activity.date} · {activity.notes} · {activity.amount.toFixed(2)}{activity.cardLast4 && ` · Card ••${activity.cardLast4}`}
+              </li>)}
+            </ul>
+          </details>
+          {overlaps.length > 0 && <p className="text-sm text-slate-600">Link each likely repeat to an existing entry, or import it separately.</p>}
           {overlaps.map(({ activity, candidates }) => (
             <label key={activity.plaidTxId} className="block space-y-1 rounded-lg border border-slate-200 p-3 text-sm">
               <span className="block">{activity.date} · {activity.notes} · {activity.amount.toFixed(2)}</span>
@@ -353,14 +373,14 @@ export default function PlaidSync({
           <button type="button" onClick={saveReview}
             disabled={syncing || overlaps.some(({ activity }) => !choices[activity.plaidTxId])}
             className="w-full rounded-xl bg-alaska-blue py-3 text-sm font-semibold text-white disabled:opacity-40">
-            {syncing ? 'Saving…' : 'Save sync decisions'}
+            {syncing ? 'Saving…' : 'Import Plaid transactions'}
           </button>
           <button type="button" disabled={syncing} onClick={() => setBatch(null)} className="text-sm text-alaska-blue">Discard sync review</button>
         </section>
       ) : (
         <button onClick={handleSync} disabled={syncing || statementBackup === undefined || !selectedAccountIds.length || !!accounts}
           className="w-full rounded-xl bg-alaska-blue py-3 text-sm font-semibold text-white disabled:opacity-40">
-          {syncing ? 'Syncing…' : 'Sync Transactions'}
+          {syncing ? 'Checking Plaid…' : 'Review Plaid transactions'}
         </button>
       )}
 

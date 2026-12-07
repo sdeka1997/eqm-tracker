@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import {
   collection, addDoc, updateDoc, doc, onSnapshot,
   serverTimestamp, runTransaction, deleteField, getDocsFromServer, getDocFromServer, query, where,
@@ -6,7 +6,8 @@ import {
 import { hasUnreviewedPlaidOverlap, plaidOverlapCandidates } from '../utils/cardStatement'
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
-import { getCardMonths, getStatusBreakdown, getToday } from '../utils/calculations'
+import { getCardMonths, getStatusBreakdown, getToday, projectionSnapshot } from '../utils/calculations'
+import { activeStatementLedger, coveredPlaidDate, planStatementImport, statementEntryId, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
 
 const cardReviewFields = ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints',
   'statementDuplicate', 'airlineTicketNumber', 'statementMatchKey', 'statementAccountKey', 'cardLast4', 'plaidTxId',
@@ -19,7 +20,8 @@ function sameReviewedCard(saved, reviewed) {
 }
 
 export function useActivities(uid, year) {
-  const [allActivities, setActivities] = useState([])
+  const [records, setActivities] = useState([])
+  const allActivities = useMemo(() => activeStatementLedger(records), [records])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -93,14 +95,58 @@ export function useActivities(uid, year) {
   async function loadPlaidLedger() {
     const userRef = doc(db, 'users', uid)
     const initial = (await getDocFromServer(userRef)).data()
-    const snapshot = await getDocsFromServer(query(collection(userRef, 'activities'), where('type', '==', 'card_spend')))
+    const snapshot = await getDocsFromServer(query(collection(userRef, 'activities'), where('type', 'in', ['card_spend', statementPeriodType])))
     const current = (await getDocFromServer(userRef)).data()
     const revision = current?.cardSyncRevision || 0
     const backupId = current?.cardStatementBackup?.id ?? null
     if (revision !== (initial?.cardSyncRevision || 0) || backupId !== (initial?.cardStatementBackup?.id ?? null)) {
       throw new Error('Card spend changed while starting sync. Start the sync again.')
     }
-    return { revision, backupId, ledger: snapshot.docs.map(record => ({ ...record.data(), id: record.id })) }
+    const records = snapshot.docs.map(record => ({ ...record.data(), id: record.id }))
+    return { revision, backupId, ledger: records.filter(record => record.type === 'card_spend'),
+      periods: records.filter(record => record.type === statementPeriodType) }
+  }
+
+  async function saveStatementImport(statements, legacyIds, previewKey) {
+    const { revision, backupId, periods, ledger } = await loadPlaidLedger()
+    const plan = planStatementImport([...periods, ...ledger], statements, new Set(legacyIds))
+    if (!plan.periods.length || statementReviewKey(plan) !== previewKey) {
+      throw new Error('The card ledger changed. Review the refreshed import before saving.')
+    }
+    const userRef = doc(db, 'users', uid)
+    await runTransaction(db, async transaction => {
+      const user = (await transaction.get(userRef)).data()
+      if ((user?.cardSyncRevision || 0) !== revision || (user?.cardStatementBackup?.id ?? null) !== backupId) {
+        throw new Error('The card ledger changed. Review the refreshed import before saving.')
+      }
+      for (const { id, ...period } of plan.periods) {
+        transaction.set(doc(userRef, 'activities', id), { ...period, createdAt: serverTimestamp() })
+      }
+      transaction.set(userRef, {
+        cardSyncRevision: revision + 1,
+        statementImportCoverage: [...periods, ...plan.periods].map(({ id, accountLast4, start, end }) => ({ id, accountLast4, start, end })),
+        statementImportBackup: { id: crypto.randomUUID(), periodIds: plan.periods.map(({ id }) => id), savedAt: serverTimestamp() },
+      }, { merge: true })
+    })
+  }
+
+  async function undoStatementImport(backupId) {
+    const userRef = doc(db, 'users', uid)
+    await runTransaction(db, async transaction => {
+      const user = (await transaction.get(userRef)).data()
+      const backup = user?.statementImportBackup
+      if (backup?.id !== backupId) throw new Error('The last statement import changed. Review the current backup.')
+      const periods = await Promise.all(backup.periodIds.map(id => transaction.get(doc(userRef, 'activities', id))))
+      if (periods.some(period => period.data()?.type !== statementPeriodType || period.data().rows.some(row => row.plannedAs))) {
+        throw new Error('Unlink any planned purchases from the last statement import before undoing it.')
+      }
+      for (const period of periods) transaction.delete(period.ref)
+      transaction.update(userRef, {
+        cardSyncRevision: (user.cardSyncRevision || 0) + 1,
+        statementImportCoverage: user.statementImportCoverage.filter(period => !backup.periodIds.includes(period.id)),
+        statementImportBackup: deleteField(),
+      })
+    })
   }
 
   async function importPlaidActivity(data, match, reviewedIds = [], statementBackupId, expectedRevision) {
@@ -117,6 +163,10 @@ export function useActivities(uid, year) {
       const revision = user.data()?.cardSyncRevision || 0
       if (expectedRevision !== undefined && revision !== expectedRevision) {
         throw new Error('Another sync changed card spend. Start the sync again.')
+      }
+      const coverage = user.data()?.statementImportCoverage || []
+      if (coverage.length && (!data.cardLast4 || coveredPlaidDate(data, coverage))) {
+        throw new Error('Start sync again to check which dates are covered by saved statements.')
       }
       const posted = { ...data, ...yearOf(data), createdAt: serverTimestamp() }
       if (matchRef) {
@@ -183,6 +233,9 @@ export function useActivities(uid, year) {
     }
     await runTransaction(db, async transaction => {
       const [user, ...snapshots] = await Promise.all([userRef, ...refs].map(ref => transaction.get(ref)))
+      if (backupField === 'cardStatementBackup' && user.data()?.statementImportCoverage?.length) {
+        throw new Error('Verified statements now determine spend for their covered dates. Reopen statement review.')
+      }
       const keeps = await Promise.all(duplicateKeeps.map(({ id }) => transaction.get(doc(activityCollection, id))))
       if ((user.data()?.[backupField]?.id ?? null) !== previousBackupId) {
         throw new Error('The saved backup changed. Review the current backup and try again.')
@@ -227,8 +280,12 @@ export function useActivities(uid, year) {
   async function restoreCorrections(backupId, backupField) {
     const userRef = doc(db, 'users', uid)
     await runTransaction(db, async transaction => {
-      const backup = (await transaction.get(userRef)).data()?.[backupField]
+      const user = (await transaction.get(userRef)).data()
+      const backup = user?.[backupField]
       if (backup?.id !== backupId) throw new Error('The saved backup changed. Review the current backup and try again.')
+      if (backupField === 'cardStatementBackup' && user.statementImportCoverage?.length) {
+        throw new Error('Undo the verified statement import before restoring a previous CSV review.')
+      }
 
       const refs = backup.entries.map(({ id }) => doc(db, 'users', uid, 'activities', id))
       const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)))
@@ -267,6 +324,7 @@ export function useActivities(uid, year) {
   }
 
   async function removeActivity(id) {
+    if (statementEntryId(id)) throw new Error('Use the statement import backup to undo verified charges.')
     if (isDemoUid(uid)) return demoDb.remove('activities', id)
     const ref = doc(db, 'users', uid, 'activities', id)
     await runTransaction(db, async transaction => {
@@ -289,8 +347,29 @@ export function useActivities(uid, year) {
   }
 
   async function updateActivity(id, data) {
+    if (statementEntryId(id)) throw new Error('Verified statement dates and amounts are set by the PDF.')
     if (isDemoUid(uid)) return demoDb.update('activities', id, { ...data, ...yearOf(data) })
     await updateDoc(doc(db, 'users', uid, 'activities', id), { ...data, ...yearOf(data) })
+  }
+
+  async function updateStatementProjection(id, projection) {
+    const { periodId, index } = statementEntryId(id)
+    const activitiesRef = collection(db, 'users', uid, 'activities')
+    const periodRef = doc(activitiesRef, periodId)
+    const projectionRef = projection ? doc(activitiesRef, projection.id) : doc(activitiesRef)
+    await runTransaction(db, async transaction => {
+      const period = (await transaction.get(periodRef)).data()
+      const row = period?.rows?.[index]
+      const original = projection && (await transaction.get(projectionRef)).data()
+      if (period?.type !== statementPeriodType || !row) throw new Error('The statement changed. Reopen the transaction.')
+      if (projection ? row.plannedAs || original?.type !== 'card_projection' : !row.plannedAs) {
+        throw new Error('The planned purchase changed. Reopen the transaction.')
+      }
+      const plannedAs = original ? projectionSnapshot(original) : null
+      transaction.update(periodRef, { rows: period.rows.map((item, i) => i === index ? { ...item, plannedAs } : item) })
+      if (projection) transaction.delete(projectionRef)
+      else transaction.set(projectionRef, { ...row.plannedAs, ...yearOf(row.plannedAs), createdAt: serverTimestamp() })
+    })
   }
 
   const [today, setToday] = useState(getToday)
@@ -312,5 +391,5 @@ export function useActivities(uid, year) {
   const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections }
+  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport }
 }

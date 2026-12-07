@@ -1,0 +1,100 @@
+import { isStatementBillPayment } from './bankOfAmericaStatement.js'
+
+export const statementPeriodType = 'card_statement_period'
+
+export function isBankImport(activity) {
+  return activity.type === 'card_spend' && (activity.source === 'plaid' || activity.source === 'teller'
+    || activity.source === 'bank_statement' || !!activity.plaidTxId || !!activity.tellerTxId
+    || !!activity.plaidTxAliases?.length || !!activity.statementMatchKey)
+}
+
+function containsDate(period, activity) {
+  const date = activity.postedDate || activity.date
+  return date >= period.start && date <= period.end
+}
+
+export function coveredByStatement(activity, periods) {
+  return periods.some(period => containsDate(period, activity) && (activity.statementAccountKey
+    ? activity.statementAccountKey === period.accountKey
+    : period.legacyIds?.includes(activity.id) || (period.matchCardLast4 && activity.cardLast4 === period.accountLast4)))
+}
+
+export function coveredPlaidDate(activity, periods) {
+  return periods.some(period => activity.cardLast4 === period.accountLast4 && containsDate(period, activity))
+}
+
+export function statementEntryId(id) {
+  const match = /^statement-entry:([^:]+):(\d+)$/.exec(id)
+  return match && { periodId: match[1], index: Number(match[2]) }
+}
+
+export function activeStatementLedger(records) {
+  const periods = records.filter(record => record.type === statementPeriodType)
+  if (!periods.length) return records
+  return [
+    ...records.filter(record => record.type !== statementPeriodType
+      && !(isBankImport(record) && coveredByStatement(record, periods))),
+    ...periods.flatMap(period => period.rows.map((row, index) => ({
+      ...row, id: `statement-entry:${period.id}:${index}`, type: 'card_spend', source: 'bank_statement',
+      statementPeriodId: period.id, statementAccountKey: period.accountKey, cardLast4: period.accountLast4,
+      year: Number(row.date.slice(0, 4)), postedDate: row.date,
+    }))),
+  ].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+}
+
+export function planStatementImport(records, statements, selectedLegacyIds) {
+  const saved = records.filter(record => record.type === statementPeriodType)
+  const periods = []
+  for (const statement of statements) {
+    const sameCard = [...saved, ...periods].filter(period => period.accountKey === statement.accountKey)
+    if ([...saved, ...periods].some(period => period.accountLast4 === statement.accountLast4
+      && period.accountKey !== statement.accountKey)) {
+      throw new Error('Two different statement cards have the same last four digits. Importing would make their Plaid estimates ambiguous.')
+    }
+    const overlap = sameCard.find(period => period.start <= statement.end && statement.start <= period.end)
+    if (overlap) {
+      if (overlap.start === statement.start && overlap.end === statement.end && overlap.fingerprint === statement.fingerprint) continue
+      throw new Error('This PDF overlaps a different statement. Check the statement dates before saving.')
+    }
+    const plaidIds = new Set(records.filter(entry => entry.type === 'card_spend' && entry.cardLast4 === statement.accountLast4
+      && entry.plaidAccountId).map(entry => entry.plaidAccountId))
+    periods.push({
+      ...statement, id: `statement-period-${statement.accountKey}-${statement.start}-${statement.end}`,
+      date: statement.end, type: statementPeriodType,
+      rows: statement.rows.filter(row => !isStatementBillPayment(row)), legacyIds: [], matchCardLast4: plaidIds.size <= 1,
+    })
+  }
+
+  const unknown = []
+  const archived = []
+  const manual = []
+  for (const entry of records) {
+    if (entry.type !== 'card_spend' || !periods.some(period => containsDate(period, entry))
+      || coveredByStatement(entry, saved)) continue
+    if (!isBankImport(entry)) {
+      if (!entry.excludedFromCardPoints && !entry.statementDuplicate) manual.push(entry)
+      continue
+    }
+    if (coveredByStatement(entry, periods)) {
+      archived.push(entry)
+      continue
+    }
+    if (entry.statementAccountKey || (entry.cardLast4 && entry.cardLast4 !== periods[0].accountLast4)) continue
+    unknown.push(entry)
+    if (selectedLegacyIds.has(entry.id)) {
+      periods.find(period => containsDate(period, entry)).legacyIds.push(entry.id)
+      archived.push(entry)
+    }
+  }
+  return { periods, unknown, archived, manual }
+}
+
+export function statementReviewKey(plan) {
+  return JSON.stringify([
+    plan.periods.map(({ id, legacyIds, matchCardLast4 }) => [id, matchCardLast4, [...legacyIds].sort()]),
+    ...[plan.unknown, plan.archived, plan.manual].map(entries => entries.map(entry => JSON.stringify([
+      entry.id, entry.postedDate || entry.date, entry.date, entry.amount, entry.notes, entry.cardLast4,
+      entry.statementAccountKey, Boolean(entry.excludedFromCardPoints), Boolean(entry.statementDuplicate),
+    ])).sort()),
+  ])
+}

@@ -48,7 +48,7 @@ function StatementSpend({ comparison }) {
   )
 }
 
-export default function CardStatementReview({ activities, year, backup, loadPlaidHistory, onApply, onRestore, onClose }) {
+export default function CardStatementReview({ activities, year, backup, loadPlaidHistory, onApply, onRestore, onClose, csvOnly = false }) {
   const [rows, setRows] = useState([])
   const [statements, setStatements] = useState([])
   const [reading, setReading] = useState(false)
@@ -334,6 +334,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
         setRows(parseCardStatement(await files[0].text()))
         return
       }
+      if (csvOnly) throw new Error('Choose one prepared card statement CSV.')
       if (files.some(file => !/\.pdf$/i.test(file.name))) throw new Error('Choose Bank of America PDFs or one prepared CSV.')
       const [{ getDocument, GlobalWorkerOptions }, { default: workerUrl }] = await Promise.all([
         import('pdfjs-dist/legacy/build/pdf.mjs'),
@@ -406,12 +407,12 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
         <ReconciliationUpload
           compact={rows.length > 0}
           label={rows.length ? 'Change files' : 'Choose statements'}
-          description="Bank of America PDFs for one card, or one prepared CSV"
+          description={csvOnly ? 'Prepared card statement CSV' : 'Bank of America PDFs for one card, or one prepared CSV'}
           busyLabel="Checking statement totals…"
           reading={reading}
           disabled={saving || checkingPlaid}
-          accept=".pdf,.csv,application/pdf,text/csv"
-          multiple
+          accept={csvOnly ? '.csv,text/csv' : '.pdf,.csv,application/pdf,text/csv'}
+          multiple={!csvOnly}
           onChange={event => {
             const files = Array.from(event.target.files)
             event.target.value = ''

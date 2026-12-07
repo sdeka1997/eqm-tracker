@@ -11,6 +11,7 @@ const cardMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZo
 
 function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const isBonus = activity.type === 'anniversary_bonus'
+  const fromStatement = !!activity.statementPeriodId
   const [date, setDate] = useState(activity.date || '')
   const [excluded, setExcluded] = useState(!!activity.excludedFromCardPoints)
   useEscapeClose(onClose)
@@ -18,7 +19,7 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   return (
     <Modal onClose={onClose} maxWidth="max-w-sm">
         <div className="p-5 border-b border-slate-100">
-          <h3 className="font-semibold text-slate-800">{isBonus ? 'Anniversary Bonus' : 'Edit Posting Date'}</h3>
+          <h3 className="font-semibold text-slate-800">{fromStatement ? 'Verified statement charge' : isBonus ? 'Anniversary Bonus' : 'Edit Posting Date'}</h3>
           <p className="text-xs text-slate-400 mt-0.5 truncate">{isBonus ? `+${(activity.statusPoints || 0).toLocaleString()} SP` : activity.notes || 'Card Spend'}</p>
         </div>
         <div className="p-5 space-y-4">
@@ -27,13 +28,14 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
             <input
               type="date"
               value={date}
+              disabled={fromStatement}
               onChange={e => setDate(e.target.value)}
               className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-alaska-blue"
-              autoFocus
+              autoFocus={!fromStatement}
             />
           </div>
           {!isBonus && <label className="flex items-center gap-2 text-sm text-slate-600">
-            <input type="checkbox" checked={excluded} onChange={event => setExcluded(event.target.checked)} />
+            <input type="checkbox" checked={excluded} disabled={fromStatement} onChange={event => setExcluded(event.target.checked)} />
             Exclude from status points
           </label>}
           {activity.plannedAs && (
@@ -51,7 +53,9 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
             </p>
           )}
         </div>
-        <ModalFooter onDelete={onDelete} onCancel={onClose} onSave={() => onSave(date, excluded)} saveDisabled={!date} />
+        {fromStatement ? (
+          <button type="button" onClick={onClose} className="w-full border-t border-slate-100 py-3 text-sm font-medium text-alaska-blue">Close</button>
+        ) : <ModalFooter onDelete={onDelete} onCancel={onClose} onSave={() => onSave(date, excluded)} saveDisabled={!date} />}
     </Modal>
   )
 }
@@ -115,7 +119,7 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
   )
 }
 
-export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onAddManual, onSync, cardConnected }) {
+export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onStatementProjection, onAddManual, onSync, cardConnected }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
@@ -222,6 +226,7 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
                           </div>
                           <div className="text-xs text-slate-400">
                             {a.date}
+                            {a.statementPeriodId && <span> · Verified statement</span>}
                             {isProjectionOverdue(a, today) && <span className="text-amber-600"> · Overdue</span>}
                             {isProjectionAwaitingMatch(a, today) && <span className="text-amber-600"> · Awaiting match</span>}
                           </div>
@@ -280,8 +285,11 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
           onDelete={() => { deleteItem(editingProjection); setEditingProjection(null) }}
           onMatch={async tx => {
             const p = editingProjection
-            await onUpdate(tx.id, { plannedAs: projectionSnapshot(p) })
-            await onDelete(p.id)
+            if (tx.statementPeriodId) await onStatementProjection(tx.id, p)
+            else {
+              await onUpdate(tx.id, { plannedAs: projectionSnapshot(p) })
+              await onDelete(p.id)
+            }
             setEditingProjection(null)
           }}
           onClose={() => setEditingProjection(null)}
@@ -294,10 +302,13 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
           onSave={handleSaveDate}
           onDelete={() => { deleteItem(editingActivity); setEditingActivity(null) }}
           onUnmatch={async () => {
-            // Put the planned purchase back exactly as it was, then clear the link.
-            const { plannedAs } = editingActivity
-            await onAdd(plannedAs)
-            await onUpdate(editingActivity.id, { plannedAs: null })
+            if (editingActivity.statementPeriodId) await onStatementProjection(editingActivity.id)
+            else {
+              // Put the planned purchase back exactly as it was, then clear the link.
+              const { plannedAs } = editingActivity
+              await onAdd(plannedAs)
+              await onUpdate(editingActivity.id, { plannedAs: null })
+            }
             setEditingActivity(null)
           }}
           onClose={() => setEditingActivity(null)}
