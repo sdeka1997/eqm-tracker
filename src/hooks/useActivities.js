@@ -7,7 +7,7 @@ import { hasUnreviewedPlaidOverlap, plaidOverlapCandidates } from '../utils/card
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
 import { getCardMonths, getStatusBreakdown, getToday, projectionSnapshot } from '../utils/calculations'
-import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, isBankImport, maxCardAssignments,
+import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, isBankImport, isStatementBacked, maxCardAssignments,
   planStatementImport, statementEntryId, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
 
 const cardReviewFields = ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints',
@@ -411,6 +411,37 @@ export function useActivities(uid, year) {
     await updateDoc(doc(db, 'users', uid, 'activities', id), { ...data, ...yearOf(data) })
   }
 
+  async function correctCardPostingDate(activity, date) {
+    const parsed = new Date(date)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) ||
+      parsed.toISOString().slice(0, 10) !== date || date > getToday()) {
+      throw new Error('Enter the posting date shown by your bank.')
+    }
+    if (activity.type !== 'card_spend' || statementEntryId(activity.id) || isStatementBacked(activity)) {
+      throw new Error('Verified statement charges use the posting date printed on the PDF.')
+    }
+    const changes = { date, postedDate: date }
+    if (isDemoUid(uid)) return updateActivity(activity.id, changes)
+
+    const userRef = doc(db, 'users', uid)
+    const ref = doc(userRef, 'activities', activity.id)
+    await runTransaction(db, async transaction => {
+      const [user, snapshot] = await Promise.all([transaction.get(userRef), transaction.get(ref)])
+      const saved = snapshot.data()
+      if (!sameReviewedCard(saved, activity)) {
+        throw new Error('This transaction changed. Close the editor and review it again.')
+      }
+      const coverage = user.data()?.statementImportCoverage || []
+      const dates = [saved.postedDate || saved.date, date]
+      if (isBankImport(saved) && coverage.some(period => (!saved.cardLast4 || saved.cardLast4 === period.accountLast4) &&
+        dates.some(day => day >= period.start && day <= period.end))) {
+        throw new Error('Use the saved bank statement to review this card and date range.')
+      }
+      transaction.update(ref, { ...changes, ...yearOf(changes) })
+      transaction.set(userRef, { cardSyncRevision: (user.data()?.cardSyncRevision || 0) + 1 }, { merge: true })
+    })
+  }
+
   async function updateStatementProjection(id, projection) {
     const { periodId, index } = statementEntryId(id)
     const activitiesRef = collection(db, 'users', uid, 'activities')
@@ -450,5 +481,5 @@ export function useActivities(uid, year) {
   const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments }
+  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments }
 }

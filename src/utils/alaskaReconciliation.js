@@ -1,5 +1,5 @@
 import { readRecords } from './csv.js'
-import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardMonths, getStatusBreakdown } from './calculations.js'
+import { countsTowardStatus, isFlight, isManualFlight, getToday, getMonthEnd, getCardMonths, getStatusBreakdown } from './calculations.js'
 
 const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
 const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
@@ -99,6 +99,21 @@ export function compareStatusTotals(report, activities, year, today = getToday()
   return { end, groups, totals }
 }
 
+export function cardSpendReviewItems(activities, date, today = getToday()) {
+  const [year, month] = date.split('-').map(Number)
+  // Include the three posting days on either side of the calendar month.
+  const first = new Date(Date.UTC(year, month - 1, -2)).toISOString().slice(0, 10)
+  const last = new Date(Date.UTC(year, month, 3)).toISOString().slice(0, 10)
+  const monthKey = date.slice(0, 7)
+  const charges = activities.filter(item => item.type === 'card_spend' &&
+    item.date >= first && item.date <= last && item.date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date))
+  return {
+    month: charges.filter(item => item.date.startsWith(monthKey)),
+    nearby: charges.filter(item => !item.date.startsWith(monthKey)),
+  }
+}
+
 function miscKey(date, label, points) {
   return JSON.stringify([date, label.trim().replace(/\s+/g, ' ').toUpperCase(), points])
 }
@@ -194,7 +209,7 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     const cardMonth = isCard ? byClose.get(row.date) : undefined
     const uniqueCardCredit = cardCreditsByMonth.get(row.date.slice(0, 7)) === 1
     const trackerPoints = isCard
-      ? (uniqueCardCredit ? cardMonth?.spendPoints ?? null : null)
+      ? (uniqueCardCredit && row.date <= today && row.date === getMonthEnd(row.date) ? cardMonth?.spendPoints ?? 0 : null)
       : (matchedActivity ? matchedActivity.statusPoints || 0 : null)
     const result = trackerPoints !== null ? (trackerPoints === row.points ? 'Match' : 'Points differ')
       : !row.key || duplicate || suggestedFlight ? 'Needs review' : 'Alaska only'

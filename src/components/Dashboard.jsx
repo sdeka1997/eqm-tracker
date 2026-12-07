@@ -43,6 +43,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const closeTour = () => setTourOpen(false)
   const [year, setYear] = useState(CURRENT_YEAR)
   const [modal, setModal] = useState(null)
+  const [returnToAlaska, setReturnToAlaska] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(false)
@@ -53,7 +54,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   )
   const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints,
     plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
-    applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments } = useActivities(user.uid, year)
+    applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments,
+    correctCardPostingDate } = useActivities(user.uid, year)
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
@@ -206,6 +208,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const currentTier = getCurrentTier(earnedPoints)
 
   useEffect(() => {
+    if (!['reconciliation', 'card-review', 'statement-fix', 'card-csv-review'].includes(modal)) setReturnToAlaska(false)
     if (!modal) return
     const handler = (e) => { if (e.key === 'Escape') setModal(null) }
     window.addEventListener('keydown', handler)
@@ -553,6 +556,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               {['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) && (
                 <button type="button" aria-label="Back" onClick={() => {
                   if (modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
+                  else if (modal === 'card-review' && returnToAlaska) { setModal('reconciliation'); setReturnToAlaska(false) }
                   else setModal(['card-csv-review', 'statement-fix'].includes(modal) ? 'card-review' : 'reconcile')
                 }}
                   className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xl text-slate-600 hover:bg-slate-50">
@@ -591,10 +595,14 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   )}
                 </div>
               )}
-              {modal === 'reconciliation' && (
-                <AlaskaReconciliation activities={allActivities} year={year} demo={demo} backup={demo ? null : alaskaBackup}
-                  onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
-                  onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')} />
+              {(modal === 'reconciliation' || returnToAlaska) && (
+                <div hidden={modal !== 'reconciliation'}>
+                  <AlaskaReconciliation activities={allActivities} year={year} demo={demo} backup={demo ? null : alaskaBackup}
+                    onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
+                    onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')}
+                    onCorrectDate={correctCardPostingDate}
+                    onImportStatements={demo ? undefined : () => { setReturnToAlaska(true); setModal('card-review') }} />
+                </div>
               )}
               {['card-review', 'statement-fix'].includes(modal) && (
                 <StatementImport records={records} year={year} backup={statementImportBackup}

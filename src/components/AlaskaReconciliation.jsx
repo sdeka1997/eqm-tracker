@@ -1,4 +1,5 @@
 import ReconciliationUpload from './ReconciliationUpload'
+import ReviewCardSpend from './ReviewCardSpend'
 import { useState } from 'react'
 import { compareAlaskaActivity, compareStatusTotals, parseAlaskaActivity } from '../utils/alaskaReconciliation'
 
@@ -14,7 +15,6 @@ function PointComparison({ alaska, tracker }) {
   )
 }
 
-const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const pointGroups = { flights: 'Flights', card: 'Card spend and bonuses', misc: 'Miscellaneous' }
 
 function StatusTotals({ report, comparison }) {
@@ -82,7 +82,7 @@ function OtherFlightPicker({ row, flights, value, disabled, onChange }) {
   )
 }
 
-export default function AlaskaReconciliation({ activities, year, demo, backup, onApply, onRestore }) {
+export default function AlaskaReconciliation({ activities, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(null)
@@ -249,19 +249,8 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
                       <span className={`text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-amber-700'}`}>{row.result}</span>
                     </div>
                     <PointComparison alaska={row.points} tracker={row.trackerPoints} />
-                    {row.cardMonth && (
-                      <details className="mt-2 text-xs text-slate-600">
-                        <summary className="cursor-pointer">Transactions · {currency.format(row.cardMonth.postedSpend)} net</summary>
-                        <ul className="mt-1 divide-y divide-slate-100">
-                          {row.cardMonth.items.map(charge => (
-                            <li key={charge.id} className="flex justify-between gap-3 py-1.5">
-                              <span className="min-w-0 break-words">{charge.date} · {charge.notes || 'Card transaction'}{charge.excludedFromCardPoints && ' · Excluded from SP'}</span>
-                              <span className="shrink-0 tabular-nums">{currency.format(charge.amount || 0)}</span>
-                            </li>
-                          ))}
-                        </ul>
-                        <p className="mt-2">Balance carried forward: {currency.format(row.cardMonth.carry)}</p>
-                      </details>
+                    {(row.cardMonth || row.result !== 'Match') && (
+                      <ReviewCardSpend row={row} activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
                     )}
                   </li>
                 ))}

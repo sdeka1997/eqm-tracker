@@ -9,6 +9,10 @@ export function isBankImport(activity) {
     || !!activity.plaidTxAliases?.length || !!activity.statementMatchKey)
 }
 
+export function isStatementBacked(activity) {
+  return !!(activity.statementPeriodId || activity.statementMatchKey || activity.source === 'bank_statement')
+}
+
 function containsDate(period, activity) {
   const date = activity.postedDate || activity.date
   return date >= period.start && date <= period.end

@@ -164,7 +164,7 @@ export function calculateCardPoints(amount) {
   return Math.floor((amount || 0) / 2)
 }
 
-function getMonthEnd(date) {
+export function getMonthEnd(date) {
   const [year, month] = date.split('-').map(Number)
   return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
 }
