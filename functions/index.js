@@ -115,6 +115,11 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
         postedDate: tx.pending ? null : tx.date,
         purchaseDate: tx.authorized_date || null,
         originalDescription: tx.original_description || tx.name || '',
+        ...(includeOriginalDescriptions === true ? {
+          bankDescription: tx.original_description || null,
+          name: tx.name || null,
+          merchantName: tx.merchant_name || null,
+        } : {}),
         categoryDetail: tx.personal_finance_category?.detailed || null,
         description: tx.merchant_name || tx.name || '',
         // Plaid: positive means money out, so a card purchase is positive and a

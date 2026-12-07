@@ -12,7 +12,8 @@ export default function StatementMatchSearch({ label, source, entries, excludeId
     const date = entry.postedDate || entry.date
     const amount = money.format(entry.amount)
     const description = entry.notes || 'Card spend'
-    const searchable = `${description} ${date} ${entry.purchaseDate || ''} ${amount} ${entry.amount.toFixed(2)} ${entry.airlineTicketNumber || ''}`.toLowerCase()
+    const searchable = [description, entry.plaidOriginalDescription, entry.plaidName, date, entry.purchaseDate,
+      amount, entry.amount.toFixed(2), entry.airlineTicketNumber].filter(Boolean).join(' ').toLowerCase()
     return { entry, date, amount, description, searchable, selectable: canMatch(entry) }
   }).filter(({ searchable }) => terms.every(term => searchable.includes(term)))
     .sort((a, b) => Number(b.selectable) - Number(a.selectable)

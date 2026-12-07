@@ -62,6 +62,18 @@ export function alaskaTicketNumber(description) {
   return match ? match[1] + match[2] : null
 }
 
+function statementMatchDescription(activity) {
+  return activity.plaidOriginalDescription?.trim() || activity.plaidName?.trim() || activity.notes || ''
+}
+
+function descriptionKey(description) {
+  return description.trim().replace(/\s+/g, ' ').toUpperCase()
+}
+
+export function cardActivityTicketNumber(activity) {
+  return activity.airlineTicketNumber || alaskaTicketNumber(statementMatchDescription(activity)) || alaskaTicketNumber(activity.notes)
+}
+
 export function matchCardStatement(rows, activities, plaidTickets = new Map()) {
   const byAmount = new Map()
   for (const activity of activities) {
@@ -70,7 +82,7 @@ export function matchCardStatement(rows, activities, plaidTickets = new Map()) {
     if (!byAmount.has(amount)) byAmount.set(amount, [])
     byAmount.get(amount).push({
       activity,
-      ticket: activity.airlineTicketNumber || alaskaTicketNumber(activity.notes) || plaidTickets.get(activity.id),
+      ticket: cardActivityTicketNumber(activity) || plaidTickets.get(activity.id),
       dates: [activity.date, activity.purchaseDate, activity.postedDate].filter(Boolean),
     })
   }
@@ -89,11 +101,15 @@ export function matchCardStatement(rows, activities, plaidTickets = new Map()) {
       for (const { activity } of ticketMatches) matchedByTicket.add(activity.id)
       return { row, candidates: ticketMatches.map(({ activity }) => activity), ticketMatch: true }
     }
-    const candidates = pool.filter(candidate => exactDate(candidate)
-      && (!ticket || !candidate.ticket)
-      && (sameMerchant(row.notes, candidate.activity.notes)
-        || (candidate.activity.date === row.date && !!candidate.activity.excludedFromCardPoints === row.excludedFromCardPoints
-          && matchesShortenedMerchant(row.notes, candidate.activity.notes)))).map(({ activity }) => activity)
+    const candidates = pool.filter(candidate => {
+      if (!exactDate(candidate) || (ticket && candidate.ticket)) return false
+      const { activity } = candidate
+      const description = statementMatchDescription(activity)
+      return descriptionKey(row.notes) === descriptionKey(description)
+        || sameMerchant(row.notes, description) || sameMerchant(row.notes, activity.notes)
+        || (activity.date === row.date && !!activity.excludedFromCardPoints === row.excludedFromCardPoints
+          && (matchesShortenedMerchant(row.notes, description) || matchesShortenedMerchant(row.notes, activity.notes)))
+    }).map(({ activity }) => activity)
     return { row, candidates }
   })
   const available = matches.map(match => match.ticketMatch ? match : {
@@ -101,14 +117,29 @@ export function matchCardStatement(rows, activities, plaidTickets = new Map()) {
     candidates: match.candidates.filter(activity => !matchedByTicket.has(activity.id)),
   })
 
+  // Give an exact source description and posting date priority over merchant-name hints.
+  const exactDescriptionIds = new Set()
+  const postingDescriptionMatches = available.map(({ row, candidates, ticketMatch }) => {
+    const exact = ticketMatch ? [] : candidates.filter(activity => row.date === (activity.postedDate || activity.date)
+      && descriptionKey(row.notes) === descriptionKey(statementMatchDescription(activity)))
+    for (const { id } of exact) exactDescriptionIds.add(id)
+    return exact
+  })
+  const prioritized = available.map((match, index) => {
+    if (match.ticketMatch) return match
+    const exact = postingDescriptionMatches[index]
+    const candidates = exact.length ? exact : match.candidates.filter(({ id }) => !exactDescriptionIds.has(id))
+    return { ...match, candidates }
+  })
+
   // Count strong claims before the review adds nearby amount-only suggestions.
   const strongClaims = new Map()
   const postingDateClaims = new Map()
-  const matchesWithPostingDates = available.map(match => {
+  const matchesWithPostingDates = prioritized.map(match => {
     const { row, candidates } = match
     for (const { id } of candidates) strongClaims.set(id, (strongClaims.get(id) || 0) + 1)
     const sameDayMerchant = candidates.filter(activity => row.date === (activity.postedDate || activity.date)
-      && sameMerchant(row.notes, activity.notes))
+      && (sameMerchant(row.notes, statementMatchDescription(activity)) || sameMerchant(row.notes, activity.notes)))
     for (const { id } of sameDayMerchant) postingDateClaims.set(id, (postingDateClaims.get(id) || 0) + 1)
     return { match, sameDayMerchant }
   })
@@ -117,7 +148,7 @@ export function matchCardStatement(rows, activities, plaidTickets = new Map()) {
     const [activity] = candidates
     const uniqueStrongMatch = candidates.length === 1 && strongClaims.get(activity.id) === 1
     const uniqueExactMatch = uniqueStrongMatch && row.date === (activity.postedDate || activity.date)
-      && row.notes.trim().toUpperCase() === activity.notes?.trim().toUpperCase()
+      && descriptionKey(row.notes) === descriptionKey(statementMatchDescription(activity))
     const sameDayAirlineMatch = !match.ticketMatch && alaskaTicketNumber(row.notes) && sameDayMerchant.length === 1
       && postingDateClaims.get(sameDayMerchant[0].id) === 1 ? sameDayMerchant[0] : null
     return { ...match, uniqueExactMatch, uniqueTicketMatch: uniqueStrongMatch && !!match.ticketMatch, sameDayAirlineMatch }
@@ -156,7 +187,7 @@ export function historicalPlaidTickets(activities, transactions) {
   const tickets = new Map()
   for (const activity of activities) {
     if (activity.type !== 'card_spend' || activity.statementDuplicate || !activity.plaidTxId
-      || activity.airlineTicketNumber || alaskaTicketNumber(activity.notes)) continue
+      || cardActivityTicketNumber(activity)) continue
     const tx = postedById.get(activity.plaidTxId)
     if (!tx || (activity.plaidAccountId && activity.plaidAccountId !== tx.accountId) || !sameStatementAmount(tx, activity)) continue
     const ticket = alaskaTicketNumber(tx.originalDescription)
@@ -173,7 +204,7 @@ export function nearbyStatementEntry(row, activity) {
 }
 
 function describePlaidTicketLookup(activity, tx, expectedTicket) {
-  const savedTicket = activity.airlineTicketNumber || alaskaTicketNumber(activity.notes)
+  const savedTicket = cardActivityTicketNumber(activity)
   if (savedTicket) return savedTicket === expectedTicket ? 'Expected ticket already saved' : 'Different ticket already saved'
   if (!activity.plaidTxId) return 'Ledger entry has no Plaid transaction ID'
   if (!tx) return 'Saved ID absent from Plaid history for this card and period'
@@ -200,10 +231,11 @@ export function plaidTicketReport({ rows, ledger, activities, transactions, read
     const ticket = alaskaTicketNumber(row.notes)
     if (!ticket) continue
     const staged = readyByRow.get(row.statementMatchKey)
-    const stagedTicket = staged && (staged.airlineTicketNumber || alaskaTicketNumber(staged.notes) || recoveredTickets.get(staged.id))
+    const stagedTicket = staged && (cardActivityTicketNumber(staged) || recoveredTickets.get(staged.id))
     if (stagedTicket === ticket) continue
     const returned = transactions.filter(tx => alaskaTicketNumber(tx.originalDescription) === ticket && sameStatementAmount(row, tx))
-    const candidates = ledger.filter(activity => nearbyStatementEntry(row, activity) && sameMerchant(row.notes, activity.notes))
+    const candidates = ledger.filter(activity => nearbyStatementEntry(row, activity)
+      && (sameMerchant(row.notes, statementMatchDescription(activity)) || sameMerchant(row.notes, activity.notes)))
     missing.push(`${row.date} · ${row.amount.toFixed(2)} USD · ticket …${ticket.slice(-4)} · ${returned.length} Plaid rows with this ticket and amount`)
     for (const activity of candidates) {
       const reason = describePlaidTicketLookup(activity, transactionsById.get(activity.plaidTxId), ticket)
@@ -237,11 +269,11 @@ export function statementRowIdentity(key) {
 }
 
 export function plaidStatementCandidates(transaction, activities) {
-  const ticket = transaction.airlineTicketNumber || alaskaTicketNumber(transaction.notes)
+  const ticket = cardActivityTicketNumber(transaction)
   return activities.filter(activity => {
     if (activity.source !== 'bank_statement' || activity.plaidTxId || activity.statementDuplicate) return false
     if (activity.cardLast4 && transaction.cardLast4 && activity.cardLast4 !== transaction.cardLast4) return false
-    const statementTicket = activity.airlineTicketNumber || alaskaTicketNumber(activity.notes)
+    const statementTicket = cardActivityTicketNumber(activity)
     return (!ticket || !statementTicket || ticket === statementTicket) && nearbyStatementEntry(transaction, activity)
   })
 }

@@ -1,7 +1,7 @@
 import StatementMatchSearch from './StatementMatchSearch'
 import ReconciliationUpload from './ReconciliationUpload'
 import { useMemo, useRef, useState } from 'react'
-import { alaskaTicketNumber, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, plaidTicketReport, sameStatementAmount, statementCorrection, statementRowIdentity } from '../utils/cardStatement'
+import { alaskaTicketNumber, cardActivityTicketNumber, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, plaidTicketReport, sameStatementAmount, statementCorrection, statementRowIdentity } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
 import { isStatementBillPayment, readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
 import { shiftDate } from '../utils/plaidSync'
@@ -76,7 +76,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
       candidates: [...new Set([...candidates, ...linksByRow.get(row.statementMatchKey), ...available.filter(activity => {
         if (ticketMatch) return false
         const statementTicket = alaskaTicketNumber(row.notes)
-        const trackerTicket = activity.airlineTicketNumber || alaskaTicketNumber(activity.notes) || plaidTickets.get(activity.id)
+        const trackerTicket = cardActivityTicketNumber(activity) || plaidTickets.get(activity.id)
         return !candidates.includes(activity) && (activity.statementMatchKey === row.statementMatchKey
           || ((!statementTicket || !trackerTicket || statementTicket === trackerTicket)
             && nearbyStatementEntry(row, activity)))

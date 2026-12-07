@@ -33,6 +33,34 @@ test('a matching purchase date alone does not count as an exact posting date', (
   assert.equal(match.uniqueExactMatch, false)
 })
 
+test('Plaid bank descriptions distinguish same-day purchases with the same merchant label and amount', () => {
+  const rows = ['MURPHY USA #7437 PLANO TX', 'MURPHY USA #3943 PLANO TX'].map(notes => ({ ...firstCharge, notes }))
+  const ledger = rows.map((row, id) => ({
+    ...row, id, type: 'card_spend', notes: 'Murphy USA',
+    plaidOriginalDescription: row.notes.toLowerCase().replace('USA #', 'USA  #'),
+  }))
+  const matches = matchCardStatement(rows, ledger)
+  assert.deepEqual(matches.map(({ candidates, uniqueExactMatch }) => [candidates.map(({ id }) => id), uniqueExactMatch]), [
+    [[0], true],
+    [[1], true],
+  ])
+  assert(ledger.every(activity => activity.notes === 'Murphy USA'))
+  const [duplicate] = matchCardStatement([rows[0]], [ledger[0], { ...ledger[0], id: 'duplicate' }])
+  assert.equal(duplicate.candidates.length, 2)
+  assert.equal(duplicate.uniqueExactMatch, false)
+})
+
+test('Plaid name supplies the exact description when the bank description is missing', () => {
+  const row = { ...firstCharge, notes: 'METRO WASHINGTON DC' }
+  const entry = { ...firstEntry, notes: 'WMATA Red Line Metro', plaidName: row.notes }
+  const [fallback] = matchCardStatement([row], [entry])
+  assert.equal(fallback.uniqueExactMatch, true)
+  const [prioritized] = matchCardStatement([row], [{ ...entry, plaidOriginalDescription: 'METRO WASHINGTON DC OTHER' }])
+  assert.equal(prioritized.uniqueExactMatch, false)
+  const [wrongAmount] = matchCardStatement([row], [{ ...entry, amount: -row.amount }])
+  assert.equal(wrongAmount.candidates.length, 0)
+})
+
 test('unique Alaska posting dates take priority even when a purchase date overlaps', () => {
   const first = { date: '2026-09-16', purchaseDate: '2026-09-14', amount: -5.60, notes: 'ALASKA AIR 0271234567890' }
   const second = { ...first, date: '2026-09-19', purchaseDate: first.date, notes: 'ALASKA AIR 0271234567891' }
