@@ -43,7 +43,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
   const closeTour = () => setTourOpen(false)
   const [year, setYear] = useState(CURRENT_YEAR)
-  const [showLivePoints, setShowLivePoints] = useState(false)
+  const [showLivePoints, setShowLivePoints] = useState(true)
   const [modal, setModal] = useState(null)
   const [returnToAlaska, setReturnToAlaska] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
