@@ -44,7 +44,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [year, setYear] = useState(CURRENT_YEAR)
   const [showPlannedPoints, setShowPlannedPoints] = useState(false)
   const [modal, setModal] = useState(null)
-  const [returnToAlaska, setReturnToAlaska] = useState(false)
+  const [statementImportSource, setStatementImportSource] = useState(null)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(false)
@@ -214,7 +214,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const currentTier = getCurrentTier(displayedPoints)
 
   useEffect(() => {
-    if (!['reconciliation', 'card-review', 'statement-fix', 'card-csv-review'].includes(modal)) setReturnToAlaska(false)
+    if (!['card-review', 'statement-fix', 'card-csv-review'].includes(modal)) setStatementImportSource(null)
     if (!modal) return
     const handler = (e) => { if (e.key === 'Escape') setModal(null) }
     window.addEventListener('keydown', handler)
@@ -306,10 +306,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   </div>
                   <button
                     type="button"
-                    onClick={() => { setShowProfileMenu(false); setModal('reconcile') }}
+                    onClick={() => { setShowProfileMenu(false); setModal('reconciliation') }}
                     className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
                   >
-                    Reconcile activity
+                    Reconcile with Alaska
                   </button>
                   {!demo && unassignedImports.length > 0 && (
                     <button type="button" onClick={() => { setShowProfileMenu(false); setModal('fix-data') }}
@@ -542,7 +542,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               archivedPurchases={archivedPurchases} onUnlinkArchived={unlinkArchivedCardProjection}
               onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onCorrectDate={correctCardPostingDate}
               onStatementProjection={updateStatementProjection} onAddManual={() => setModal('card')}
-              onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
+              onSync={() => setModal('plaid')} onReconcile={demo ? undefined : () => setModal('card-review')}
+              cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
@@ -566,11 +567,12 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
           <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
-              {['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) && (
+              {(['reconciliation', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal)
+                || (modal === 'card-review' && statementImportSource)) && (
                 <button type="button" aria-label="Back" onClick={() => {
-                  if (modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
-                  else if (modal === 'card-review' && returnToAlaska) { setModal('reconciliation'); setReturnToAlaska(false) }
-                  else setModal(['card-csv-review', 'statement-fix'].includes(modal) ? 'card-review' : 'reconcile')
+                  if (modal === 'reconciliation' || modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
+                  else if (modal === 'card-review') setModal(statementImportSource)
+                  else setModal('card-review')
                 }}
                   className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xl text-slate-600 hover:bg-slate-50">
                   <span aria-hidden="true">←</span>
@@ -582,7 +584,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'plaid'      && '💳 Sync Atmos Card'}
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
-                {modal === 'reconcile' && 'Reconcile activity'}
                 {modal === 'reconciliation' && 'Reconcile with Alaska'}
                 {modal === 'card-review' && 'Import bank statements'}
                 {modal === 'card-csv-review' && 'Review statement CSV'}
@@ -592,29 +593,13 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-500 hover:bg-slate-50">×</button>
             </div>
             <div className="p-5">
-              {modal === 'reconcile' && (
-                <div className="space-y-3">
-                  <button type="button" onClick={() => setModal('reconciliation')}
-                    className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
-                    <span className="block font-medium text-slate-800">Alaska Points Activity</span>
-                    <span className="block text-sm text-slate-600">Compare credited status points using your Alaska CSV.</span>
-                  </button>
-                  {!demo && (
-                    <button type="button" onClick={() => setModal('card-review')}
-                      className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
-                      <span className="block font-medium text-slate-800">Bank of America statements</span>
-                      <span className="block text-sm text-slate-600">Use statement charges for the dates they cover.</span>
-                    </button>
-                  )}
-                </div>
-              )}
-              {(modal === 'reconciliation' || returnToAlaska) && (
+              {(modal === 'reconciliation' || statementImportSource === 'reconciliation') && (
                 <div hidden={modal !== 'reconciliation'}>
                   <AlaskaReconciliation activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
                     onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                     onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')}
                     onCorrectDate={correctCardPostingDate}
-                    onImportStatements={demo ? undefined : () => { setReturnToAlaska(true); setModal('card-review') }} />
+                    onImportStatements={demo ? undefined : () => { setStatementImportSource('reconciliation'); setModal('card-review') }} />
                 </div>
               )}
               {['card-review', 'statement-fix'].includes(modal) && (
@@ -625,7 +610,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               )}
               {modal === 'fix-data' && (
                 <FixData records={records} entries={unassignedImports} year={year} backup={cardAssignmentBackup}
-                  onSave={saveCardAssignments} onUndo={undoCardAssignments} onIdentifyCard={() => setModal('card-review')} />
+                  onSave={saveCardAssignments} onUndo={undoCardAssignments}
+                  onIdentifyCard={() => { setStatementImportSource('fix-data'); setModal('card-review') }} />
               )}
               {modal === 'card-csv-review' && (
                 <CardStatementReview activities={allActivities} year={year} backup={statementBackup} csvOnly

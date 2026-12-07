@@ -139,7 +139,7 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
 }
 
 export default function CardSpendSection({ months, year, cardCharges, archivedPurchases = [], onAdd, onDelete, onUpdate, onCorrectDate,
-  onStatementProjection, onUnlinkArchived, onAddManual, onSync, cardConnected }) {
+  onStatementProjection, onUnlinkArchived, onAddManual, onSync, onReconcile, cardConnected }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
@@ -153,6 +153,7 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
     cardItems.filter(item => !pendingIds.has(item.id)), year, today,
   ) : months
   const hasCardItems = visibleMonths.length > 0
+  const showSync = onSync && (hasCardItems || cardConnected)
 
   async function handleSaveDate(newDate, excluded) {
     if (newDate !== editingActivity.date && isBankImport(editingActivity)) {
@@ -177,18 +178,26 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
     <>
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5">
         <div className="mb-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <h2 className="font-semibold text-slate-800">Card Spend</h2>
               <button onClick={onAddManual} className="text-xs text-alaska-blue hover:underline font-medium">+ Add</button>
             </div>
-            {onSync && (hasCardItems || cardConnected) && (
-              <button
-                onClick={onSync}
-                className="text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors"
-              >
-                💳 Sync
-              </button>
+            {(onReconcile || showSync) && (
+              <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                {showSync && (
+                  <button type="button" onClick={onSync}
+                    className="text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
+                    💳 Sync
+                  </button>
+                )}
+                {onReconcile && (
+                  <button type="button" onClick={onReconcile}
+                    className="text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
+                    Reconcile
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
