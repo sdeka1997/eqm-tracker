@@ -81,13 +81,14 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
 
   const selectedAccountIds = plaid.selectedAccountIds || []
   const accounts = creditAccounts.map(a => ({ id: a.account_id, name: a.name, last4: a.mask }))
-  const accountIds = resolvePlaidAccounts(selectedAccountIds, creditAccounts)
-  if (request.data?.accountsOnly || !accountIds.length) {
+  const { startDate, endDate, accountsOnly, requireSelectedAccounts, includeOriginalDescriptions } = request.data || {}
+  // The new client opts in so existing deployments can keep using this function.
+  const accountIds = resolvePlaidAccounts(selectedAccountIds, creditAccounts, requireSelectedAccounts === true)
+  if (accountsOnly || !accountIds.length) {
     return { transactions: [], accounts, selectedAccountIds, needsAccountSelection: !accountIds.length }
   }
 
   // Default to two years back, which is Plaid's standard history depth.
-  const { startDate, endDate } = request.data || {}
   const end = endDate || new Date().toISOString().slice(0, 10)
   const start = startDate ||
     new Date(Date.now() - 730 * 86400000).toISOString().slice(0, 10)
@@ -101,7 +102,10 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
       access_token: plaid.accessToken,
       start_date: start,
       end_date: end,
-      options: { account_ids: accountIds, count: 500, offset, include_original_description: true },
+      options: {
+        account_ids: accountIds, count: 500, offset,
+        ...(includeOriginalDescriptions === true ? { include_original_description: true } : {}),
+      },
     })
     total = txRes.data.total_transactions
     for (const tx of txRes.data.transactions) {
@@ -132,7 +136,7 @@ exports.getPlaidTransactions = onCall({ secrets: PLAID_SECRETS }, async (request
     transactions: allTransactions,
     accounts,
     selectedAccountIds,
-    originalDescriptionsRequested: true,
+    ...(includeOriginalDescriptions === true ? { originalDescriptionsRequested: true } : {}),
     range: { start, end },
   }
 })

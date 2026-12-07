@@ -12,6 +12,13 @@ test('stale or partial account selection requires re-selection', () => {
   assert.deepEqual(plaidAccounts.resolvePlaidAccounts(['selected'], accounts), ['selected'])
 })
 
+test('older clients retain their original selection fallback', () => {
+  const accounts = ['card-a', 'card-b'].map(account_id => ({ account_id }))
+  assert.deepEqual(plaidAccounts.resolvePlaidAccounts([], accounts, false), ['card-a', 'card-b'])
+  assert.deepEqual(plaidAccounts.resolvePlaidAccounts(['old'], accounts, false), ['card-a', 'card-b'])
+  assert.deepEqual(plaidAccounts.resolvePlaidAccounts(['card-b', 'old'], accounts, false), ['card-b'])
+})
+
 test('sync starts from the oldest selected card with a late-arrival buffer', () => {
   const rows = [
     { plaidTxId: '1', plaidAccountId: 'fast', source: 'plaid', date: '2026-12-05' },

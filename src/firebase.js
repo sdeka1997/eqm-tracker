@@ -16,7 +16,12 @@ const app = initializeApp(firebaseConfig)
 export const auth = getAuth(app)
 export const db = getFirestore(app)
 export const functions = getFunctions(app)
-export const getPlaidTransactions = httpsCallable(functions, 'getPlaidTransactions')
+const fetchPlaidTransactions = httpsCallable(functions, 'getPlaidTransactions')
+export const getPlaidTransactions = options => fetchPlaidTransactions({
+  ...options,
+  requireSelectedAccounts: true,
+  includeOriginalDescriptions: true,
+})
 
 export const googleProvider = new GoogleAuthProvider()
 // Gmail: read confirmation emails to extract fare class
