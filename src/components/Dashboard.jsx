@@ -4,7 +4,6 @@ import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
 import AppearanceToggle from './AppearanceToggle'
 import TierProgress from './TierProgress'
-import StatusPointAmounts from './StatusPointAmounts'
 import CardStatementReview from './CardStatementReview'
 import StatementImport from './StatementImport'
 import FixData from './FixData'
@@ -43,7 +42,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
   const closeTour = () => setTourOpen(false)
   const [year, setYear] = useState(CURRENT_YEAR)
-  const [showLivePoints, setShowLivePoints] = useState(true)
   const [modal, setModal] = useState(null)
   const [returnToAlaska, setReturnToAlaska] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
@@ -54,7 +52,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [earningMethod, setEarningMethod] = useState(
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
-  const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints,
+  const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities,
     livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
     applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments,
     correctCardPostingDate, unlinkArchivedCardProjection } = useActivities(user.uid, year)
@@ -210,9 +208,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     return false
   }, [allActivitiesByPNR, updateActivity])
 
-  const displayedPoints = showLivePoints ? livePoints : earnedPoints
-  const togglePointsLabel = showLivePoints ? 'Show statement-backed status points' : 'Show live status points'
-  const currentTier = getCurrentTier(displayedPoints)
+  const currentTier = getCurrentTier(livePoints)
 
   useEffect(() => {
     if (!['reconciliation', 'card-review', 'statement-fix', 'card-csv-review'].includes(modal)) setReturnToAlaska(false)
@@ -400,17 +396,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             <div data-tour="points" className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
-                  <button type="button" onClick={() => setShowLivePoints(value => !value)}
-                    title={togglePointsLabel} aria-label={`${displayedPoints.toLocaleString()} SP. ${togglePointsLabel}`}
-                    aria-describedby="dashboard-points-basis"
-                    className="group rounded-lg text-left text-4xl font-black text-alaska-navy hover:text-alaska-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-alaska-blue">
-                    {displayedPoints.toLocaleString()} <span className="text-xl">SP</span>
-                    <span aria-hidden="true" className="ml-2 align-middle text-lg text-slate-500 group-hover:text-alaska-blue">⇄</span>
-                  </button>
-                  <div className="mt-0.5 text-sm text-slate-500">
-                    <span id="dashboard-points-basis" aria-live="polite">
-                      {showLivePoints ? 'Live estimate' : 'Statement-backed estimate'} for {year}
-                    </span>
+                  <div className="text-4xl font-black text-alaska-navy">{livePoints.toLocaleString()} <span className="text-xl">SP</span></div>
+                  <div className="text-sm text-slate-500 mt-0.5">
+                    Estimated so far in {year}
                     {plannedPoints !== 0 && (
                       <span className="ml-1 text-slate-400">· {totalPoints.toLocaleString()} SP with planned</span>
                     )}
@@ -427,21 +415,24 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   )}
                 </div>
               </div>
-              <TierProgress earnedPoints={earnedPoints} livePoints={livePoints} plannedPoints={plannedPoints} displayedPoints={displayedPoints} />
+              <TierProgress earnedPoints={livePoints} plannedPoints={plannedPoints} />
               {(() => {
                 const rows = [
                   { label: 'Flights', ...statusBreakdown.flights },
-                  { label: 'Card Spend', ...statusBreakdown.card, earned: statusBreakdown.card.earned - statusBreakdown.card.live },
+                  { label: 'Card Spend', ...statusBreakdown.card },
                   { label: 'Miscellaneous', ...statusBreakdown.misc },
-                ].filter(r => r.earned !== 0 || r.live || r.planned !== 0)
+                ].filter(r => r.earned !== 0 || r.planned !== 0)
 
                 if (rows.length === 0) return null
                 return (
                   <div className="border-t border-slate-100 pt-3 space-y-1.5">
                     {rows.map(r => (
-                      <div key={r.label} className="flex items-center justify-between gap-2 text-xs">
+                      <div key={r.label} className="flex items-center justify-between text-xs">
                         <span className="text-slate-400">{r.label}</span>
-                        <StatusPointAmounts earned={r.earned} live={r.live} planned={r.planned} />
+                        <span className="text-slate-600">
+                          {r.earned > 0 ? '+' : ''}{r.earned.toLocaleString()} SP
+                          {r.planned !== 0 && <span className="text-slate-400 ml-1">· {r.planned > 0 ? '+' : ''}{r.planned.toLocaleString()} planned</span>}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -721,7 +712,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {demo && tourOpen && (
         <DemoTour
           events={tourEvents}
-          context={{ earnedPoints, livePoints, totalPoints, lastConfirmed, flaggedFlight, lastCardSync, pendingCount: pending.length }}
+          context={{ earnedPoints: livePoints, totalPoints, lastConfirmed, flaggedFlight, lastCardSync, pendingCount: pending.length }}
           onClose={closeTour}
         />
       )}

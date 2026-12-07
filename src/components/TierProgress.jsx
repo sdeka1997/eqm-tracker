@@ -30,10 +30,10 @@ function zonePct(start, end) {
   return ((end - start) / MAX_POINTS) * 100
 }
 
-export default function TierProgress({ earnedPoints, livePoints, plannedPoints, displayedPoints }) {
-  const totalPoints = livePoints + plannedPoints
-  const currentTier = getCurrentTier(displayedPoints)
-  const nextTier = getNextTier(displayedPoints)
+export default function TierProgress({ earnedPoints, plannedPoints }) {
+  const totalPoints = earnedPoints + plannedPoints
+  const currentTier = getCurrentTier(earnedPoints)
+  const nextTier = getNextTier(earnedPoints)
   const barColors = TIER_BAR_COLORS[currentTier?.name ?? null]
 
   // Zone boundaries: [start, end]
@@ -82,14 +82,7 @@ export default function TierProgress({ earnedPoints, livePoints, plannedPoints, 
           />
         )}
 
-        {livePoints > earnedPoints && (
-          <div
-            className="absolute left-0 top-0 h-full rounded-full transition-all duration-500"
-            style={{ width: `${pct(livePoints)}%`, background: hexToRgba(barColors.solid, 0.5) }}
-          />
-        )}
-
-        {/* Headline estimate */}
+        {/* Estimate so far */}
         <div
           className="absolute left-0 top-0 h-full rounded-full transition-all duration-500"
           style={{ width: `${pct(earnedPoints)}%`, background: barColors.solid }}
@@ -121,7 +114,7 @@ export default function TierProgress({ earnedPoints, livePoints, plannedPoints, 
       <div className="pt-1 text-right">
         {nextTier ? (
           <span className="text-slate-400 text-xs">
-            {(nextTier.points - displayedPoints).toLocaleString()} SP to {nextTier.name} from this estimate
+            {(nextTier.points - earnedPoints).toLocaleString()} SP to {nextTier.name} from this estimate
           </span>
         ) : (
           <span className="text-xs text-purple-600 font-medium">At the Titanium threshold</span>
