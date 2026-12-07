@@ -21,7 +21,7 @@ import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
 import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
-import { statementPeriodType, unassignedBankImports } from '../utils/statementCoverage'
+import { archivedPlannedPurchases, statementPeriodType, unassignedBankImports } from '../utils/statementCoverage'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
@@ -57,9 +57,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints,
     livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
     applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments,
-    correctCardPostingDate } = useActivities(user.uid, year)
+    correctCardPostingDate, unlinkArchivedCardProjection } = useActivities(user.uid, year)
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
   const statementPeriods = useMemo(() => records.filter(record => record.type === statementPeriodType), [records])
+  const archivedPurchases = useMemo(() => archivedPlannedPurchases(records)
+    .filter(entry => entry.date?.startsWith(`${year}-`)), [records, year])
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -539,7 +541,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Card spend */}
             <div data-tour="card">
-            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onCorrectDate={correctCardPostingDate} onStatementProjection={updateStatementProjection} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
+            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)}
+              archivedPurchases={archivedPurchases} onUnlinkArchived={unlinkArchivedCardProjection}
+              onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onCorrectDate={correctCardPostingDate}
+              onStatementProjection={updateStatementProjection} onAddManual={() => setModal('card')}
+              onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 

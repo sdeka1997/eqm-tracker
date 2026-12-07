@@ -7,7 +7,7 @@ import { hasUnreviewedPlaidOverlap, plaidOverlapCandidates } from '../utils/card
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
 import { getCardMonths, getStatusBreakdown, getToday, projectionSnapshot } from '../utils/calculations'
-import { activeStatementLedger, canRestorePlaidPostingDate, confirmedCardFields, coveredPlaidDate, isBankImport, isStatementBacked, maxCardAssignments,
+import { activeStatementLedger, archivedPlannedPurchases, canRestorePlaidPostingDate, confirmedCardFields, coveredByStatement, coveredPlaidDate, isBankImport, isStatementBacked, maxCardAssignments,
   planStatementImport, statementEntryId, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
 
 const cardReviewFields = ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints',
@@ -458,15 +458,41 @@ export function useActivities(uid, year) {
     await runTransaction(db, async transaction => {
       const period = (await transaction.get(periodRef)).data()
       const row = period?.rows?.[index]
-      const original = projection && (await transaction.get(projectionRef)).data()
       if (period?.type !== statementPeriodType || !row) throw new Error('The statement changed. Reopen the transaction.')
-      if (projection ? row.plannedAs || original?.type !== 'card_projection' : !row.plannedAs) {
+      const sourceRef = row.plannedSourceId && doc(activitiesRef, row.plannedSourceId)
+      const source = sourceRef && (await transaction.get(sourceRef)).data()
+      const original = projection && (await transaction.get(projectionRef)).data()
+      const inheritedPurchase = source?.plannedAs && coveredByStatement({ ...source, id: sourceRef.id }, [period]) && source.plannedAs
+      const linkedPurchase = row.plannedAs || inheritedPurchase
+      if (projection ? linkedPurchase || original?.type !== 'card_projection' : !linkedPurchase) {
         throw new Error('The planned purchase changed. Reopen the transaction.')
       }
       const plannedAs = original ? projectionSnapshot(original) : null
-      transaction.update(periodRef, { rows: period.rows.map((item, i) => i === index ? { ...item, plannedAs } : item) })
+      transaction.update(periodRef, { rows: period.rows.map((item, i) => i === index ? { ...item, plannedAs, plannedSourceId: null } : item) })
       if (projection) transaction.delete(projectionRef)
-      else transaction.set(projectionRef, { ...row.plannedAs, ...yearOf(row.plannedAs), createdAt: serverTimestamp() })
+      else {
+        if (inheritedPurchase) transaction.update(sourceRef, { plannedAs: null })
+        transaction.set(projectionRef, { ...linkedPurchase, ...yearOf(linkedPurchase), createdAt: serverTimestamp() })
+      }
+    })
+  }
+
+  async function unlinkArchivedCardProjection(activity) {
+    const { ledger, periods, revision } = await loadPlaidLedger()
+    if (!archivedPlannedPurchases([...ledger, ...periods]).some(entry => entry.id === activity.id)) {
+      throw new Error('The archived purchase changed. Review it again.')
+    }
+    const userRef = doc(db, 'users', uid)
+    const sourceRef = doc(userRef, 'activities', activity.id)
+    const projectionRef = doc(collection(userRef, 'activities'))
+    await runTransaction(db, async transaction => {
+      const [user, snapshot] = await Promise.all([transaction.get(userRef), transaction.get(sourceRef)])
+      const saved = snapshot.data()
+      if ((user.data()?.cardSyncRevision || 0) !== revision || !saved?.plannedAs || !sameReviewedCard(saved, activity)) {
+        throw new Error('The archived purchase changed. Review it again.')
+      }
+      transaction.update(sourceRef, { plannedAs: null })
+      transaction.set(projectionRef, { ...saved.plannedAs, ...yearOf(saved.plannedAs), createdAt: serverTimestamp() })
     })
   }
 
@@ -490,5 +516,5 @@ export function useActivities(uid, year) {
   const earnedPoints = livePoints - statusBreakdown.card.live
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = livePoints + plannedPoints
-  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments }
+  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, unlinkArchivedCardProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments }
 }

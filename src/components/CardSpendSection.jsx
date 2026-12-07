@@ -13,8 +13,8 @@ const cardMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZo
 
 function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const isBonus = activity.type === 'anniversary_bonus'
-  const fromStatement = !!activity.statementPeriodId
-  const canEditDate = !isStatementBacked(activity)
+  const fromStatement = !!activity.statementPeriodId || activity.archivedProjection
+  const canEditDate = !fromStatement && !isStatementBacked(activity)
   const [date, setDate] = useState(activity.date || '')
   const [excluded, setExcluded] = useState(!!activity.excludedFromCardPoints)
   const [saving, setSaving] = useState(false)
@@ -22,11 +22,11 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const close = () => { if (!saving) onClose() }
   useEscapeClose(close)
 
-  async function save() {
+  async function save(action) {
     setSaving(true)
     setError('')
     try {
-      await onSave(date, excluded)
+      await action()
     } catch (error) {
       setError(error.message)
     } finally {
@@ -37,7 +37,8 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   return (
     <Modal onClose={close} maxWidth="max-w-sm">
         <div className="p-5 border-b border-slate-100">
-          <h3 className="font-semibold text-slate-800">{fromStatement ? 'Verified statement charge' : isBonus ? 'Anniversary Bonus' : 'Edit Posting Date'}</h3>
+          <h3 className="font-semibold text-slate-800">{activity.archivedProjection ? 'Archived card charge'
+            : fromStatement ? 'Verified statement charge' : isBonus ? 'Anniversary Bonus' : 'Edit Posting Date'}</h3>
           <p className="text-xs text-slate-400 mt-0.5 truncate">{isBonus ? `+${(activity.statusPoints || 0).toLocaleString()} SP` : activity.notes || 'Card Spend'}</p>
         </div>
         <div className="p-5 space-y-4">
@@ -62,7 +63,7 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
                 ✓ Matched to <span className="font-medium">{activity.plannedAs.notes || 'projected spend'}</span>
                 <span className="text-green-600/70"> · ${(activity.plannedAs.amount || 0).toLocaleString()} · {activity.plannedAs.date}</span>
               </span>
-              <button onClick={onUnmatch} disabled={saving} className="shrink-0 text-alaska-blue hover:underline font-medium">Unmatch</button>
+              <button onClick={() => save(onUnmatch)} disabled={saving} className="shrink-0 text-alaska-blue hover:underline font-medium">Unmatch</button>
             </div>
           )}
           {date !== activity.date && (
@@ -73,8 +74,8 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         </div>
         {fromStatement ? (
-          <button type="button" onClick={onClose} className="w-full border-t border-slate-100 py-3 text-sm font-medium text-alaska-blue">Close</button>
-        ) : <ModalFooter onDelete={saving ? undefined : onDelete} onCancel={close} onSave={save} saveDisabled={!date || saving} />}
+          <button type="button" onClick={close} className="w-full border-t border-slate-100 py-3 text-sm font-medium text-alaska-blue">Close</button>
+        ) : <ModalFooter onDelete={saving ? undefined : onDelete} onCancel={close} onSave={() => save(() => onSave(date, excluded))} saveDisabled={!date || saving} />}
     </Modal>
   )
 }
@@ -138,7 +139,8 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
   )
 }
 
-export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onCorrectDate, onStatementProjection, onAddManual, onSync, cardConnected }) {
+export default function CardSpendSection({ months, year, cardCharges, archivedPurchases = [], onAdd, onDelete, onUpdate, onCorrectDate,
+  onStatementProjection, onUnlinkArchived, onAddManual, onSync, cardConnected }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
@@ -193,6 +195,22 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
         </div>
 
         <UndoToasts queue={undoQueue} onUndo={undo} error={deleteError} />
+
+        {archivedPurchases.length > 0 && (
+          <details className="mb-3 rounded-lg border border-slate-200 p-3 text-sm">
+            <summary className="cursor-pointer font-medium text-slate-700">Planned purchases linked to archived charges</summary>
+            <ul className="mt-2 divide-y divide-slate-100">
+              {archivedPurchases.map(activity => (
+                <li key={activity.id}>
+                  <button type="button" onClick={() => setEditingActivity({ ...activity, archivedProjection: true })}
+                    className="w-full py-2 text-left text-xs text-alaska-blue hover:underline">
+                    {activity.plannedAs.notes || 'Planned purchase'} · {activity.date} · {activity.notes || 'Archived charge'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
 
         {!hasCardItems ? (
           <div className="text-center py-8 space-y-3">
@@ -327,7 +345,8 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
           onSave={handleSaveDate}
           onDelete={() => { deleteItem(editingActivity); setEditingActivity(null) }}
           onUnmatch={async () => {
-            if (editingActivity.statementPeriodId) await onStatementProjection(editingActivity.id)
+            if (editingActivity.archivedProjection) await onUnlinkArchived(editingActivity)
+            else if (editingActivity.statementPeriodId) await onStatementProjection(editingActivity.id)
             else {
               // Put the planned purchase back exactly as it was, then clear the link.
               const { plannedAs } = editingActivity

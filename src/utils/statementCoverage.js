@@ -1,4 +1,5 @@
 import { isStatementBillPayment } from './bankOfAmericaStatement.js'
+import { matchCardStatement } from './cardStatement.js'
 
 export const statementPeriodType = 'card_statement_period'
 export const maxCardAssignments = 499
@@ -75,15 +76,29 @@ export function statementEntryId(id) {
 export function activeStatementLedger(records) {
   const periods = records.filter(record => record.type === statementPeriodType)
   if (!periods.length) return records
+  const byId = new Map(records.map(record => [record.id, record]))
   return [
     ...records.filter(record => record.type !== statementPeriodType
       && !(isBankImport(record) && coveredByStatement(record, periods))),
-    ...periods.flatMap(period => period.rows.map((row, index) => ({
-      ...row, id: `statement-entry:${period.id}:${index}`, type: 'card_spend', source: 'bank_statement',
-      statementPeriodId: period.id, statementAccountKey: period.accountKey, cardLast4: period.accountLast4,
-      year: Number(row.date.slice(0, 4)), postedDate: row.date,
-    }))),
+    ...periods.flatMap(period => period.rows.map((row, index) => {
+      const source = row.plannedSourceId && byId.get(row.plannedSourceId)
+      return {
+        ...row, id: `statement-entry:${period.id}:${index}`, type: 'card_spend', source: 'bank_statement',
+        statementPeriodId: period.id, statementAccountKey: period.accountKey, cardLast4: period.accountLast4,
+        year: Number(row.date.slice(0, 4)), postedDate: row.date,
+        ...(source && coveredByStatement(source, [period]) ? { plannedAs: source.plannedAs || null } : {}),
+      }
+    })),
   ].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+}
+
+export function archivedPlannedPurchases(records) {
+  const periods = records.filter(record => record.type === statementPeriodType)
+  return records.filter(entry => {
+    if (!entry.plannedAs || !isBankImport(entry)) return false
+    const coverage = periods.find(period => coveredByStatement(entry, [period]))
+    return coverage && !coverage.rows.some(row => row.plannedSourceId === entry.id)
+  })
 }
 
 export function planStatementImport(records, statements) {
@@ -126,15 +141,26 @@ export function planStatementImport(records, statements) {
     if (entry.statementAccountKey || (entry.cardLast4 && entry.cardLast4 !== periods[0].accountLast4)) continue
     unknown.push(entry)
   }
+  if (archived.some(entry => entry.plannedAs)) {
+    for (const period of periods) {
+      const candidates = archived.filter(entry => coveredByStatement(entry, [period]))
+      if (!candidates.some(entry => entry.plannedAs)) continue
+      // A link from a legacy statement review can also match a newly verified PDF.
+      const matches = matchCardStatement(period.rows, candidates.map(entry => ({ ...entry, statementMatchKey: null })))
+      period.rows = matches.map(({ row, candidates: [entry], uniqueExactMatch, uniqueTicketMatch }) =>
+        entry?.plannedAs && (uniqueExactMatch || uniqueTicketMatch) ? { ...row, plannedSourceId: entry.id } : row)
+    }
+  }
   return { periods, unknown, archived, manual }
 }
 
 export function statementReviewKey(plan) {
   return JSON.stringify([
-    plan.periods.map(({ id, matchCardLast4 }) => [id, matchCardLast4]),
+    plan.periods.map(({ id, matchCardLast4, rows }) => [id, matchCardLast4,
+      rows.flatMap((row, index) => row.plannedSourceId ? [[index, row.plannedSourceId]] : [])]),
     ...[plan.unknown, plan.archived, plan.manual].map(entries => entries.map(entry => JSON.stringify([
       entry.id, entry.postedDate || entry.date, entry.date, entry.amount, entry.notes, entry.cardLast4,
-      entry.statementAccountKey, Boolean(entry.excludedFromCardPoints), Boolean(entry.statementDuplicate),
+      entry.statementAccountKey, Boolean(entry.excludedFromCardPoints), Boolean(entry.statementDuplicate), Boolean(entry.plannedAs),
     ])).sort()),
   ])
 }

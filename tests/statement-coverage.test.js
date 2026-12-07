@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { getCardMonths, getStatusBreakdown } from '../src/utils/calculations.js'
-import { activeStatementLedger, canRestorePlaidPostingDate, confirmedCardFields, coveredPlaidDate, knownAssignmentCards, planStatementImport, statementReviewKey,
+import { activeStatementLedger, archivedPlannedPurchases, canRestorePlaidPostingDate, confirmedCardFields, coveredPlaidDate, knownAssignmentCards, planStatementImport, statementReviewKey,
   unassignedBankImports } from '../src/utils/statementCoverage.js'
 
 const row = { date: '2026-01-26', purchaseDate: '2026-01-24', notes: 'Corner shop', amount: 10, excludedFromCardPoints: false }
@@ -50,6 +50,34 @@ test('a hidden Plaid charge can be restored only with a matching posted transact
   assert.equal(canRestorePlaidPostingDate(saved, { ...incoming, cardLast4: '5678' }, periods), false)
   assert.equal(canRestorePlaidPostingDate(saved, { ...incoming, amount: -saved.amount }, periods), false)
   assert.equal(canRestorePlaidPostingDate({ ...saved, statementMatchKey: 'verified' }, incoming, periods), false)
+})
+
+test('the verified charge displays the original planned link when the statement match is unique', () => {
+  const plannedAs = { type: 'card_projection', date: '2026-02-01', amount: 10, notes: 'Planned purchase' }
+  const linked = { ...estimate, plannedAs }
+  const plan = planStatementImport([linked], [statement])
+  const records = [linked, ...plan.periods]
+
+  assert.equal(plan.periods[0].rows[0].plannedSourceId, linked.id)
+  assert.deepEqual(activeStatementLedger(records)[0].plannedAs, plannedAs)
+  assert.deepEqual(archivedPlannedPurchases(records), [])
+  assert.equal(getCardMonths(activeStatementLedger(records), 2026, '2026-01-30')[0].earned, 5)
+  assert.equal(getCardMonths(activeStatementLedger(records), 2026, '2026-01-30')[0].planned, 0)
+  assert.notEqual(statementReviewKey(plan), statementReviewKey(planStatementImport([estimate], [statement])))
+  const dateRestored = activeStatementLedger([{ ...linked, date: '2026-01-27', postedDate: '2026-01-27' }, ...plan.periods])
+  assert.equal(dateRestored.filter(entry => entry.plannedAs).length, 1)
+  assert.equal(dateRestored.find(entry => entry.plannedAs).id, linked.id)
+})
+
+test('ambiguous and previously archived matches stay accessible through the archived planned-purchase list', () => {
+  const linked = { ...estimate, plannedAs: { type: 'card_projection', date: '2026-02-01', amount: 10 } }
+  const ambiguous = planStatementImport([linked], [{ ...statement, rows: [row, row] }])
+  const records = [linked, ...ambiguous.periods]
+  assert(activeStatementLedger(records).every(entry => !entry.plannedAs))
+  assert.deepEqual(archivedPlannedPurchases(records), [linked])
+
+  const previouslySaved = planStatementImport([estimate], [statement]).periods
+  assert.deepEqual(archivedPlannedPurchases([linked, ...previouslySaved]), [linked])
 })
 
 test('statement-backed, live, and planned points use carry and keep posted bonuses in the baseline', () => {
