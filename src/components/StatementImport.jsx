@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import FixData from './FixData'
 import ReconciliationUpload from './ReconciliationUpload'
 import { getCardMonths } from '../utils/calculations'
 import { readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
@@ -10,10 +11,9 @@ function netSpend(rows) {
   return rows.reduce((sum, row) => sum + (row.excludedFromCardPoints || row.statementDuplicate ? 0 : Math.round(row.amount * 100)), 0) / 100
 }
 
-export default function StatementImport({ records, year, backup, onSave, onUndo, onLegacyReview }) {
+export default function StatementImport({ records, year, backup, onSave, onUndo, onLegacyReview, fixing, onFixData,
+  onBackToImport, cardAssignmentBackup, onAssignCards, onUndoCardAssignment }) {
   const [files, setFiles] = useState([])
-  const [selected, setSelected] = useState(new Set())
-  const [kept, setKept] = useState(null)
   const [reading, setReading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [undoing, setUndoing] = useState(false)
@@ -23,16 +23,13 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
   const saved = records.filter(record => record.type === statementPeriodType)
   const { plan, conflict } = useMemo(() => {
     try {
-      return { plan: files.length ? planStatementImport(records, files, selected) : null }
+      return { plan: files.length ? planStatementImport(records, files) : null }
     } catch (error) {
       return { conflict: error.message }
     }
-  }, [records, files, selected])
+  }, [records, files])
   const unknown = plan?.unknown || []
-  const remaining = unknown.filter(entry => !selected.has(entry.id))
-  const selectedCount = unknown.length - remaining.length
-  const remainingKey = JSON.stringify(remaining.map(({ id }) => id).sort())
-  const cardReviewComplete = remaining.length === 0 || kept === remainingKey
+  const cardReviewComplete = unknown.length === 0
   const statementRows = plan?.periods.flatMap(({ rows }) => rows) || []
   const points = ledger => getCardMonths(activeStatementLedger(ledger), year).reduce((sum, month) => sum + month.spendPoints, 0)
   const showImpact = plan?.periods.length > 0 && cardReviewComplete
@@ -45,8 +42,6 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
     event.target.value = ''
     if (!input.length) return
     setFiles([])
-    setSelected(new Set())
-    setKept(null)
     setError('')
     setNotice('')
     setReading(true)
@@ -85,7 +80,7 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
     setNotice('')
     try {
       if (undo) await onUndo(backup.id)
-      else await onSave(files, [...selected], statementReviewKey(plan))
+      else await onSave(files, statementReviewKey(plan))
       setFiles([])
       setUndoing(false)
       setNotice(undo ? 'Undid the last statement import.' : 'Statements saved. Covered estimates were archived.')
@@ -94,6 +89,13 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
     } finally {
       setSaving(false)
     }
+  }
+
+  if (fixing) {
+    const statement = files[0]
+    return <FixData records={records} entries={unknown} year={year}
+      verifiedCard={statement && { last4: statement.accountLast4, accountKey: statement.accountKey }}
+      backup={cardAssignmentBackup} onSave={onAssignCards} onUndo={onUndoCardAssignment} onBack={onBackToImport} />
   }
 
   return (
@@ -124,54 +126,17 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
           </dl>
           {plan.manual.length > 0 && <p className="text-xs text-slate-600">The covered dates include {plan.manual.length} manually entered {plan.manual.length === 1 ? 'charge' : 'charges'} that will still count.</p>}
           {unknown.length > 0 && (
-            <section className="space-y-2 border-t border-slate-200 pt-3" aria-label="Unassigned bank imports">
-              <p className="font-medium text-slate-800">Confirm the card for {unknown.length} older {unknown.length === 1 ? 'entry' : 'entries'}</p>
-              <p className="text-xs text-slate-600">The saved card details are incomplete. Select the entries from this card to archive them on Save.</p>
-              <label className="flex items-start gap-2 font-medium text-slate-800">
-                <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" disabled={saving} checked={remaining.length === 0}
-                  ref={input => { if (input) input.indeterminate = selectedCount > 0 && remaining.length > 0 }}
-                  onChange={event => {
-                    setSelected(new Set(event.target.checked ? unknown.map(({ id }) => id) : []))
-                    setKept(null)
-                  }} />
-                <span>{unknown.length === 1 ? 'This entry belongs' : `All ${unknown.length} belong`} to card {plan.periods[0].accountLast4}</span>
-              </label>
-              <details className="text-xs text-slate-600">
-                <summary className="cursor-pointer py-1">Review individual entries · {selectedCount} of {unknown.length} selected</summary>
-                <ul className="mt-2 max-h-52 divide-y divide-slate-100 overflow-auto">
-                  {unknown.map(entry => (
-                    <li key={entry.id} className="py-1.5">
-                      <label className="flex items-start gap-2">
-                        <input type="checkbox" disabled={saving} checked={selected.has(entry.id)} onChange={event => {
-                          const checked = event.target.checked
-                          setKept(null)
-                          setSelected(current => {
-                            const next = new Set(current)
-                            if (checked) next.add(entry.id)
-                            else next.delete(entry.id)
-                            return next
-                          })
-                        }} />
-                        <span>{entry.postedDate || entry.date} · {entry.notes || 'Bank transaction'} · {currency.format(entry.amount)}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-              <label className={`flex items-start gap-2 text-xs ${remaining.length ? 'text-slate-700' : 'text-slate-400'}`}>
-                <input type="checkbox" className="mt-0.5" disabled={saving || remaining.length === 0}
-                  checked={remaining.length > 0 && kept === remainingKey}
-                  onChange={event => setKept(event.target.checked ? remainingKey : null)} />
-                <span>Keep any unselected entries as separate charges</span>
-              </label>
-            </section>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+              <p className="text-xs text-slate-700">{unknown.length} older {unknown.length === 1 ? 'import needs' : 'imports need'} a card assignment before saving.</p>
+              <button type="button" onClick={onFixData} className="text-xs font-semibold text-alaska-blue hover:underline">Fix data</button>
+            </div>
           )}
           {showImpact ? (
             <div role="status" className="space-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700 tabular-nums">
               <p className="font-medium">Estimated {year} card spend points</p>
               <p>{currentPoints.toLocaleString()} SP now · {savedPoints.toLocaleString()} SP after saving · {pointsDelta > 0 ? '+' : ''}{pointsDelta.toLocaleString()} SP change</p>
             </div>
-          ) : <p className="text-xs text-slate-600">Finish reviewing the older entries to see the points change.</p>}
+          ) : null}
           <div className="flex justify-end">
             <button type="button" disabled={saving || undoing || backup === undefined || !cardReviewComplete}
               onClick={() => apply()} className="rounded-xl bg-alaska-blue px-4 py-2 font-semibold text-white disabled:opacity-40">

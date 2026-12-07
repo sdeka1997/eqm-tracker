@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { getCardMonths } from '../src/utils/calculations.js'
-import { activeStatementLedger, coveredPlaidDate, planStatementImport, statementReviewKey } from '../src/utils/statementCoverage.js'
+import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, planStatementImport, statementReviewKey,
+  unassignedBankImports } from '../src/utils/statementCoverage.js'
 
 const row = { date: '2026-01-26', purchaseDate: '2026-01-24', notes: 'Corner shop', amount: 10, excludedFromCardPoints: false }
 const statement = { accountKey: 'bank-a', accountLast4: '1234', start: '2025-12-27', end: '2026-01-26', fingerprint: 'original', rows: [row] }
@@ -14,7 +15,7 @@ test('statement charges take over one card and date interval and can be undone w
   const manual = { ...row, type: 'card_spend', id: 'manual' }
   const bonus = { type: 'anniversary_bonus', date: row.date, id: 'bonus', statusPoints: 10000 }
   const records = [estimate, outside, postingDate, other, manual, bonus]
-  const { periods, archived } = planStatementImport(records, [statement], new Set())
+  const { periods, archived } = planStatementImport(records, [statement])
   assert.deepEqual(archived.map(item => item.id), ['plaid', 'posting'])
   const active = activeStatementLedger([...records, ...periods])
   assert.deepEqual(active.filter(item => !item.statementPeriodId).map(item => item.id), ['after', 'other', 'manual', 'bonus'])
@@ -30,30 +31,37 @@ test('legacy bank entries with uncertain card ownership require confirmation', (
   const legacy = { ...estimate, id: 'legacy', cardLast4: undefined }
   const second = { ...estimate, id: 'possible-other-card', plaidAccountId: 'plaid-b' }
   const records = [legacy, estimate, second]
-  const before = planStatementImport(records, [statement], new Set())
+  const before = planStatementImport(records, [statement])
   assert.equal(before.archived.length, 0)
   assert.equal(before.unknown.length, 3)
-  const plan = planStatementImport(records, [statement], new Set(['legacy', 'plaid']))
+  assert.deepEqual(unassignedBankImports(records), [legacy])
+  const fields = confirmedCardFields({ last4: '1234', accountKey: 'bank-a' })
+  const assigned = [{ ...legacy, ...fields }, { ...estimate, ...fields }, { ...second, statementAccountKey: 'bank-b' }]
+  const plan = planStatementImport(assigned, [statement])
   assert.deepEqual(plan.archived.map(item => item.id), ['legacy', 'plaid'])
-  assert.deepEqual(activeStatementLedger([...records, ...plan.periods]).filter(item => !item.statementPeriodId), [second])
+  assert.deepEqual(activeStatementLedger([...assigned, ...plan.periods]).filter(item => !item.statementPeriodId), [assigned[2]])
+  assert.equal(plan.unknown.length, 0)
+  assert.deepEqual(unassignedBankImports(assigned), [])
   assert.notEqual(statementReviewKey(before), statementReviewKey(plan))
-  assert.equal(statementReviewKey(plan), statementReviewKey(planStatementImport([...records].reverse(), [statement], new Set(['plaid', 'legacy']))))
+  assert.equal(statementReviewKey(plan), statementReviewKey(planStatementImport([...assigned].reverse(), [statement])))
+  const olderPeriod = { ...plan.periods[0], legacyIds: ['legacy'] }
+  assert.deepEqual(unassignedBankImports([legacy, olderPeriod]), [])
 })
 
 test('re-uploading an identical statement is a no-op and conflicting dates or card identifiers are rejected', () => {
-  const { periods } = planStatementImport([], [statement, statement], new Set())
+  const { periods } = planStatementImport([], [statement, statement])
   assert.equal(periods.length, 1)
-  assert.equal(planStatementImport(periods, [statement], new Set()).periods.length, 0)
-  assert.throws(() => planStatementImport(periods, [{ ...statement, fingerprint: 'different' }], new Set()), /overlaps/)
-  assert.throws(() => planStatementImport(periods, [{ ...statement, accountKey: 'other-card' }], new Set()), /same last four/)
+  assert.equal(planStatementImport(periods, [statement]).periods.length, 0)
+  assert.throws(() => planStatementImport(periods, [{ ...statement, fingerprint: 'different' }]), /overlaps/)
+  assert.throws(() => planStatementImport(periods, [{ ...statement, accountKey: 'other-card' }]), /same last four/)
   const next = { ...statement, start: '2026-01-27', end: '2026-02-26', fingerprint: 'next', rows: [] }
-  assert.equal(planStatementImport(periods, [next], new Set()).periods.length, 1)
+  assert.equal(planStatementImport(periods, [next]).periods.length, 1)
 })
 
 test('legitimate same-day repeats and fees survive the import while bill payments stay out of card spend', () => {
   const fee = { ...row, notes: 'Fees', amount: 50, excludedFromCardPoints: true }
   const payment = { ...row, notes: 'BA ELECTRONIC PAYMENT', amount: -100, excludedFromCardPoints: true }
-  const { periods } = planStatementImport([], [{ ...statement, rows: [row, row, fee, payment] }], new Set())
+  const { periods } = planStatementImport([], [{ ...statement, rows: [row, row, fee, payment] }])
   const active = activeStatementLedger(periods)
   assert.equal(new Set(active.map(entry => entry.id)).size, 3)
   assert.equal(getCardMonths(active, 2026)[0].spendPoints, 10)

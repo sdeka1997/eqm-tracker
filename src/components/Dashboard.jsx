@@ -6,6 +6,7 @@ import AppearanceToggle from './AppearanceToggle'
 import TierProgress from './TierProgress'
 import CardStatementReview from './CardStatementReview'
 import StatementImport from './StatementImport'
+import FixData from './FixData'
 import AlaskaReconciliation from './AlaskaReconciliation'
 import FlightSetupModal from './FlightSetupModal'
 import ActivityLog from './ActivityLog'
@@ -19,6 +20,7 @@ import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
 import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
+import { unassignedBankImports } from '../utils/statementCoverage'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
@@ -51,7 +53,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   )
   const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints,
     plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
-    applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport } = useActivities(user.uid, year)
+    applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments } = useActivities(user.uid, year)
+  const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -114,6 +117,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
       setStatementBackup(snap.data()?.cardStatementBackup ?? null)
       setStatementImportBackup(snap.data()?.statementImportBackup ?? null)
+      setCardAssignmentBackup(snap.data()?.cardAssignmentBackup ?? null)
       setAlaskaBackup(snap.data()?.alaskaActivityBackup ?? null)
     })
   }, [user.uid])
@@ -122,6 +126,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [plaidConnected, setPlaidConnected] = useState(false)
   const [statementBackup, setStatementBackup] = useState(undefined)
   const [statementImportBackup, setStatementImportBackup] = useState(undefined)
+  const [cardAssignmentBackup, setCardAssignmentBackup] = useState(undefined)
   const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
   const cardCharges = allActivities.filter(a => a.type === 'card_spend')
@@ -536,10 +541,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {/* Modal */}
       {modal && modal !== 'setup' && (
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
-          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review', 'card-csv-review'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
+          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
-              {['reconciliation', 'card-review', 'card-csv-review'].includes(modal) && (
-                <button type="button" aria-label="Back to reconciliation" onClick={() => setModal(modal === 'card-csv-review' ? 'card-review' : 'reconcile')}
+              {['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) && (
+                <button type="button" aria-label="Back" onClick={() => setModal(['card-csv-review', 'statement-fix'].includes(modal) ? 'card-review' : 'reconcile')}
                   className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xl text-slate-600 hover:bg-slate-50">
                   <span aria-hidden="true">←</span>
                 </button>
@@ -554,6 +559,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 {modal === 'reconciliation' && 'Reconcile with Alaska'}
                 {modal === 'card-review' && 'Import bank statements'}
                 {modal === 'card-csv-review' && 'Review statement CSV'}
+                {['fix-data', 'statement-fix'].includes(modal) && 'Fix data'}
               </h2>
               <button type="button" aria-label="Close dialog" onClick={() => setModal(null)}
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-500 hover:bg-slate-50">×</button>
@@ -573,6 +579,18 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                       <span className="block text-sm text-slate-600">Use statement charges for the dates they cover.</span>
                     </button>
                   )}
+                  {!demo && (unassignedImports.length > 0 || cardAssignmentBackup) && (
+                    <button type="button" onClick={() => setModal('fix-data')}
+                      className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
+                      <span className="block font-medium text-slate-800">
+                        {unassignedImports.length > 0 && <span aria-hidden="true" className="mr-1 text-amber-700">⚠</span>}
+                        Fix data
+                      </span>
+                      <span className="block text-sm text-slate-600">{unassignedImports.length > 0
+                        ? `${unassignedImports.length} older ${unassignedImports.length === 1 ? 'import needs' : 'imports need'} a card assignment.`
+                        : 'Review your last card assignment.'}</span>
+                    </button>
+                  )}
                 </div>
               )}
               {modal === 'reconciliation' && (
@@ -580,9 +598,15 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                   onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')} />
               )}
-              {modal === 'card-review' && (
+              {['card-review', 'statement-fix'].includes(modal) && (
                 <StatementImport records={records} year={year} backup={statementImportBackup}
-                  onSave={saveStatementImport} onUndo={undoStatementImport} onLegacyReview={() => setModal('card-csv-review')} />
+                  onSave={saveStatementImport} onUndo={undoStatementImport} onLegacyReview={() => setModal('card-csv-review')}
+                  fixing={modal === 'statement-fix'} onFixData={() => setModal('statement-fix')} onBackToImport={() => setModal('card-review')}
+                  cardAssignmentBackup={cardAssignmentBackup} onAssignCards={saveCardAssignments} onUndoCardAssignment={undoCardAssignments} />
+              )}
+              {modal === 'fix-data' && (
+                <FixData records={records} entries={unassignedImports} year={year} backup={cardAssignmentBackup}
+                  onSave={saveCardAssignments} onUndo={undoCardAssignments} />
               )}
               {modal === 'card-csv-review' && (
                 <CardStatementReview activities={allActivities} year={year} backup={statementBackup} csvOnly

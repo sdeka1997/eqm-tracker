@@ -1,6 +1,7 @@
 import { isStatementBillPayment } from './bankOfAmericaStatement.js'
 
 export const statementPeriodType = 'card_statement_period'
+export const maxCardAssignments = 499
 
 export function isBankImport(activity) {
   return activity.type === 'card_spend' && (activity.source === 'plaid' || activity.source === 'teller'
@@ -16,7 +17,19 @@ function containsDate(period, activity) {
 export function coveredByStatement(activity, periods) {
   return periods.some(period => containsDate(period, activity) && (activity.statementAccountKey
     ? activity.statementAccountKey === period.accountKey
-    : period.legacyIds?.includes(activity.id) || (period.matchCardLast4 && activity.cardLast4 === period.accountLast4)))
+    : period.legacyIds?.includes(activity.id) || ((period.matchCardLast4 || activity.cardAssignmentConfirmed)
+      && activity.cardLast4 === period.accountLast4)))
+}
+
+export function unassignedBankImports(records) {
+  const periods = records.filter(record => record.type === statementPeriodType)
+  return records.filter(record => isBankImport(record) && !record.cardLast4 && !record.statementAccountKey
+    && !coveredByStatement(record, periods))
+}
+
+export function confirmedCardFields(card) {
+  return { cardLast4: card.last4, cardAssignmentConfirmed: true,
+    ...(card.accountKey ? { statementAccountKey: card.accountKey } : {}) }
 }
 
 export function coveredPlaidDate(activity, periods) {
@@ -42,7 +55,7 @@ export function activeStatementLedger(records) {
   ].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
 }
 
-export function planStatementImport(records, statements, selectedLegacyIds) {
+export function planStatementImport(records, statements) {
   const saved = records.filter(record => record.type === statementPeriodType)
   const periods = []
   for (const statement of statements) {
@@ -81,17 +94,13 @@ export function planStatementImport(records, statements, selectedLegacyIds) {
     }
     if (entry.statementAccountKey || (entry.cardLast4 && entry.cardLast4 !== periods[0].accountLast4)) continue
     unknown.push(entry)
-    if (selectedLegacyIds.has(entry.id)) {
-      periods.find(period => containsDate(period, entry)).legacyIds.push(entry.id)
-      archived.push(entry)
-    }
   }
   return { periods, unknown, archived, manual }
 }
 
 export function statementReviewKey(plan) {
   return JSON.stringify([
-    plan.periods.map(({ id, legacyIds, matchCardLast4 }) => [id, matchCardLast4, [...legacyIds].sort()]),
+    plan.periods.map(({ id, matchCardLast4 }) => [id, matchCardLast4]),
     ...[plan.unknown, plan.archived, plan.manual].map(entries => entries.map(entry => JSON.stringify([
       entry.id, entry.postedDate || entry.date, entry.date, entry.amount, entry.notes, entry.cardLast4,
       entry.statementAccountKey, Boolean(entry.excludedFromCardPoints), Boolean(entry.statementDuplicate),

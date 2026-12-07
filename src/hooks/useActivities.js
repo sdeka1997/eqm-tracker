@@ -7,11 +7,12 @@ import { hasUnreviewedPlaidOverlap, plaidOverlapCandidates } from '../utils/card
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
 import { getCardMonths, getStatusBreakdown, getToday, projectionSnapshot } from '../utils/calculations'
-import { activeStatementLedger, coveredPlaidDate, planStatementImport, statementEntryId, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
+import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, isBankImport, maxCardAssignments,
+  planStatementImport, statementEntryId, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
 
 const cardReviewFields = ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints',
   'statementDuplicate', 'airlineTicketNumber', 'statementMatchKey', 'statementAccountKey', 'cardLast4', 'plaidTxId',
-  'plaidAccountId', 'plaidOriginalDescription', 'plaidName', 'plaidMerchantName', 'source']
+  'plaidAccountId', 'plaidOriginalDescription', 'plaidName', 'plaidMerchantName', 'source', 'cardAssignmentConfirmed']
 
 function sameReviewedCard(saved, reviewed) {
   return saved && cardReviewFields.every(field => saved[field] === reviewed[field])
@@ -107,10 +108,10 @@ export function useActivities(uid, year) {
       periods: records.filter(record => record.type === statementPeriodType) }
   }
 
-  async function saveStatementImport(statements, legacyIds, previewKey) {
+  async function saveStatementImport(statements, previewKey) {
     const { revision, backupId, periods, ledger } = await loadPlaidLedger()
-    const plan = planStatementImport([...periods, ...ledger], statements, new Set(legacyIds))
-    if (!plan.periods.length || statementReviewKey(plan) !== previewKey) {
+    const plan = planStatementImport([...periods, ...ledger], statements)
+    if (plan.unknown.length || !plan.periods.length || statementReviewKey(plan) !== previewKey) {
       throw new Error('The card ledger changed. Review the refreshed import before saving.')
     }
     const userRef = doc(db, 'users', uid)
@@ -127,6 +128,64 @@ export function useActivities(uid, year) {
         statementImportCoverage: [...periods, ...plan.periods].map(({ id, accountLast4, start, end }) => ({ id, accountLast4, start, end })),
         statementImportBackup: { id: crypto.randomUUID(), periodIds: plan.periods.map(({ id }) => id), savedAt: serverTimestamp() },
       }, { merge: true })
+    })
+  }
+
+  async function saveCardAssignments(entries, card, coverageIds) {
+    if (!/^\d{4}$/.test(card.last4) || !entries.length || entries.length > maxCardAssignments
+      || new Set(entries.map(entry => entry.id)).size !== entries.length) {
+      throw new Error('Choose a card and review the selected entries again.')
+    }
+    const after = confirmedCardFields(card)
+    const userRef = doc(db, 'users', uid)
+    const refs = entries.map(entry => doc(userRef, 'activities', entry.id))
+    await runTransaction(db, async transaction => {
+      const [userSnap, ...snapshots] = await Promise.all([userRef, ...refs].map(ref => transaction.get(ref)))
+      const user = userSnap.data()
+      const savedCoverage = (user?.statementImportCoverage || []).map(period => period.id).sort()
+      if (JSON.stringify(savedCoverage) !== JSON.stringify([...coverageIds].sort())) {
+        throw new Error('Saved statement dates changed. Review the card assignment again.')
+      }
+      const changes = snapshots.map((snapshot, index) => {
+        const current = snapshot.data()
+        if (!sameReviewedCard(current, entries[index]) || !isBankImport(current)
+          || current.statementAccountKey || current.cardAssignmentConfirmed
+          || (current.cardLast4 && current.cardLast4 !== card.last4)) {
+          throw new Error('A selected entry changed. Review the card assignment again.')
+        }
+        const before = Object.fromEntries(Object.keys(after).filter(field => Object.hasOwn(current, field))
+          .map(field => [field, current[field]]))
+        return { id: snapshot.id, before }
+      })
+      refs.forEach(ref => transaction.update(ref, after))
+      transaction.set(userRef, {
+        cardSyncRevision: (user?.cardSyncRevision || 0) + 1,
+        cardAssignmentBackup: { id: crypto.randomUUID(), after, changes, coverageIds: savedCoverage },
+      }, { merge: true })
+    })
+  }
+
+  async function undoCardAssignments(backupId) {
+    const userRef = doc(db, 'users', uid)
+    await runTransaction(db, async transaction => {
+      const user = (await transaction.get(userRef)).data()
+      const backup = user?.cardAssignmentBackup
+      if (backup?.id !== backupId) throw new Error('The card assignment backup changed. Reopen Fix data.')
+      const latestCoverage = (user.statementImportCoverage || []).filter(period => !backup.coverageIds.includes(period.id))
+      const snapshots = await Promise.all(backup.changes.map(({ id }) => transaction.get(doc(userRef, 'activities', id))))
+      snapshots.forEach((snapshot, index) => {
+        const entry = snapshot.data()
+        if (!entry || Object.keys(backup.after).some(key => entry[key] !== backup.after[key])) {
+          throw new Error('An assigned entry changed. Reopen Fix data before making more changes.')
+        }
+        if (coveredPlaidDate(entry, latestCoverage)) {
+          throw new Error('A newer statement uses this card assignment. Undo that statement import first.')
+        }
+        const { before } = backup.changes[index]
+        transaction.update(snapshot.ref, Object.fromEntries(Object.keys(backup.after)
+          .map(key => [key, Object.hasOwn(before, key) ? before[key] : deleteField()])))
+      })
+      transaction.update(userRef, { cardSyncRevision: (user.cardSyncRevision || 0) + 1, cardAssignmentBackup: deleteField() })
     })
   }
 
@@ -391,5 +450,5 @@ export function useActivities(uid, year) {
   const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport }
+  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments }
 }
