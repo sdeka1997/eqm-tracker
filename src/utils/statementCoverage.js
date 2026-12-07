@@ -59,6 +59,14 @@ export function coveredPlaidDate(activity, periods) {
   return periods.some(period => activity.cardLast4 === period.accountLast4 && containsDate(period, activity))
 }
 
+export function canRestorePlaidPostingDate(saved, incoming, periods) {
+  return !!(saved?.type === 'card_spend' && !isStatementBacked(saved) && saved.plaidTxId &&
+    saved.plaidTxId === incoming.plaidTxId && saved.cardLast4 && saved.cardLast4 === incoming.cardLast4 &&
+    incoming.postedDate &&
+    Math.round(saved.amount * 100) === Math.round(incoming.amount * 100) &&
+    coveredPlaidDate(saved, periods) && !coveredPlaidDate(incoming, periods))
+}
+
 export function statementEntryId(id) {
   const match = /^statement-entry:([^:]+):(\d+)$/.exec(id)
   return match && { periodId: match[1], index: Number(match[2]) }

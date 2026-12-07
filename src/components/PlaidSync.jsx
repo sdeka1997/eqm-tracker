@@ -6,7 +6,7 @@ import { httpsCallable } from 'firebase/functions'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { functions, db, getPlaidTransactions } from '../firebase'
 import { alaskaTicketNumber, plaidOverlapCandidates } from '../utils/cardStatement'
-import { coveredByStatement, coveredPlaidDate } from '../utils/statementCoverage'
+import { canRestorePlaidPostingDate, coveredByStatement, coveredPlaidDate } from '../utils/statementCoverage'
 
 const createLinkToken   = httpsCallable(functions, 'createPlaidLinkToken')
 const exchangeToken     = httpsCallable(functions, 'exchangePlaidPublicToken')
@@ -37,7 +37,7 @@ function isCardFee(tx) {
 }
 
 export default function PlaidSync({
-  uid, cardCharges, statementBackup, loadLedger, onAddActivity, onCancel,
+  uid, cardCharges, statementBackup, loadLedger, onAddActivity, onCorrectDate, onCancel,
 }) {
   const [connected, setConnected] = useState(null) // null = loading
   const [institution, setInstitution] = useState('')
@@ -54,6 +54,7 @@ export default function PlaidSync({
   const cutoff = customStart ?? plaidSyncStart(cardCharges, selectedAccountIds)
   const [batch, setBatch] = useState(null)
   const [choices, setChoices] = useState({})
+  const [restoreIds, setRestoreIds] = useState(new Set())
   const selectedIds = new Set(Object.values(choices).filter(Boolean))
   const overlaps = batch?.entries.filter(({ candidates }) => candidates.length) || []
   useEffect(() => {
@@ -165,9 +166,13 @@ export default function PlaidSync({
       const cardLast4ById = new Map((data.accounts || []).map(account => [account.id, account.last4]))
       const entries = []
       const seen = new Set(ledger.flatMap(({ plaidTxId, plaidTxAliases = [] }) => [plaidTxId, ...plaidTxAliases]))
+      const savedById = new Map()
+      for (const charge of ledger) {
+        if (charge.plaidTxId) savedById.set(charge.plaidTxId, savedById.has(charge.plaidTxId) ? null : charge)
+      }
+      const dateRepairs = new Map()
       for (const tx of transactions) {
-        if (isPayment(tx) || tx.status === 'pending' || seen.has(tx.id)) continue
-        seen.add(tx.id)
+        if (isPayment(tx) || tx.status === 'pending') continue
         const date = tx.postedDate || tx.date
         const ticket = alaskaTicketNumber(tx.originalDescription) || alaskaTicketNumber(tx.description)
         const cardLast4 = cardLast4ById.get(tx.accountId)
@@ -188,13 +193,23 @@ export default function PlaidSync({
           plaidAccountId: tx.accountId,
           source: 'plaid',
         }
+        if (seen.has(tx.id)) {
+          const saved = savedById.get(tx.id)
+          if (onCorrectDate && saved && coveredByStatement(saved, periods) &&
+            canRestorePlaidPostingDate(saved, activity, periods)) {
+            dateRepairs.set(saved.id, { saved, incoming: activity })
+          }
+          continue
+        }
+        seen.add(tx.id)
         if (coveredPlaidDate(activity, periods)) continue
         entries.push({ activity, candidates: plaidOverlapCandidates(activity, uncoveredLedger, returnedTransactionIds) })
       }
       entries.sort((a, b) => a.activity.date.localeCompare(b.activity.date))
-      if (entries.length) {
+      if (entries.length || dateRepairs.size) {
         setChoices({})
-        setBatch({ entries, backupId, revision })
+        setRestoreIds(new Set())
+        setBatch({ entries, dateRepairs: [...dateRepairs.values()], backupId, revision })
       } else {
         setStatus({ info: 'No new Plaid transactions outside saved statement dates.' })
       }
@@ -205,7 +220,7 @@ export default function PlaidSync({
     }
   }
 
-  async function saveEntries(entries, selections, backupId, revision) {
+  async function saveEntries({ entries, backupId, revision, dateRepairs }, selections) {
     let saved = 0
     let linked = 0
     for (const { activity, candidates } of entries) {
@@ -215,9 +230,13 @@ export default function PlaidSync({
         else saved++
       }
     }
+    for (const { saved, incoming } of dateRepairs) {
+      if (restoreIds.has(saved.id)) await onCorrectDate(saved, incoming.postedDate, { plaidMatch: incoming })
+    }
     setBatch(null)
     const results = [saved && `Imported ${saved} new ${saved === 1 ? 'transaction' : 'transactions'}.`,
-      linked && `Linked ${linked} to existing ledger entries.`].filter(Boolean)
+      linked && `Linked ${linked} to existing ledger entries.`,
+      restoreIds.size && `Restored ${restoreIds.size} Plaid posting ${restoreIds.size === 1 ? 'date' : 'dates'}.`].filter(Boolean)
     setStatus({ info: results.join(' ') || 'No new Plaid transactions.' })
   }
 
@@ -225,7 +244,7 @@ export default function PlaidSync({
     setSyncing(true)
     setStatus(null)
     try {
-      await saveEntries(batch.entries, choices, batch.backupId, batch.revision)
+      await saveEntries(batch, choices)
     } catch (error) {
       setBatch(null)
       setStatus({ error: error.message })
@@ -339,41 +358,70 @@ export default function PlaidSync({
 
       {batch ? (
         <section className="space-y-3">
-          <h3 className="font-semibold text-slate-800">Review {batch.entries.length} Plaid {batch.entries.length === 1 ? 'transaction' : 'transactions'}</h3>
-          <p className="text-xs text-slate-600">{batch.entries[0].activity.date} to {batch.entries.at(-1).activity.date} · Dates without saved statements</p>
-          <details className="text-xs text-slate-600">
-            <summary className="cursor-pointer">View Plaid transactions</summary>
-            <ul className="mt-2 max-h-52 divide-y divide-slate-100 overflow-auto">
-              {batch.entries.map(({ activity }) => <li key={activity.plaidTxId} className="py-1.5">
-                {activity.date} · {activity.notes} · {activity.amount.toFixed(2)}{activity.cardLast4 && ` · Card ••${activity.cardLast4}`}
-              </li>)}
-            </ul>
-          </details>
-          {overlaps.length > 0 && <p className="text-sm text-slate-600">Link each likely repeat to an existing entry, or import it separately.</p>}
-          {overlaps.map(({ activity, candidates }) => (
-            <label key={activity.plaidTxId} className="block space-y-1 rounded-lg border border-slate-200 p-3 text-sm">
-              <span className="block">{activity.date} · {activity.notes} · {activity.amount.toFixed(2)}</span>
-              <select value={choices[activity.plaidTxId] ?? ''} disabled={syncing}
-                className="w-full rounded-md border border-slate-200 p-1"
-                onChange={event => {
-                  const value = event.target.value
-                  setChoices(current => ({ ...current, [activity.plaidTxId]: value }))
-                }}>
-                <option value="">Choose how to handle this charge</option>
-                <option value="separate">Import as a separate charge</option>
-                {candidates.map(candidate => (
-                  <option key={candidate.id} value={candidate.id}
-                    disabled={selectedIds.has(candidate.id) && choices[activity.plaidTxId] !== candidate.id}>
-                    Link to {candidate.date} · {candidate.notes} · {candidate.cardLast4 ? `Card ••${candidate.cardLast4}` : 'Confirm same card'}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
+          {batch.dateRepairs.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="font-semibold text-slate-800">Restore Plaid posting dates</h3>
+              <p className="text-xs text-slate-600">The saved dates fall inside a statement. Select the transactions whose Plaid dates you want to restore.</p>
+              {batch.dateRepairs.map(({ saved, incoming }) => (
+                <label key={saved.id} className="flex items-start gap-2 rounded-lg border border-slate-200 p-2 text-sm">
+                  <input type="checkbox" className="mt-1" checked={restoreIds.has(saved.id)} disabled={syncing}
+                    onChange={event => {
+                      const checked = event.target.checked
+                      setRestoreIds(current => {
+                        const next = new Set(current)
+                        if (checked) next.add(saved.id)
+                        else next.delete(saved.id)
+                        return next
+                      })
+                    }} />
+                  <span>
+                    <span className="block">{saved.notes || 'Card transaction'} · ${saved.amount.toFixed(2)}</span>
+                    <span className="text-xs text-slate-600">{saved.postedDate || saved.date} → {incoming.postedDate}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+          {batch.entries.length > 0 && (
+            <>
+              <h3 className="font-semibold text-slate-800">Review {batch.entries.length} Plaid {batch.entries.length === 1 ? 'transaction' : 'transactions'}</h3>
+              <p className="text-xs text-slate-600">{batch.entries[0].activity.date} to {batch.entries.at(-1).activity.date} · Dates without saved statements</p>
+              <details className="text-xs text-slate-600">
+                <summary className="cursor-pointer">View Plaid transactions</summary>
+                <ul className="mt-2 max-h-52 divide-y divide-slate-100 overflow-auto">
+                  {batch.entries.map(({ activity }) => <li key={activity.plaidTxId} className="py-1.5">
+                    {activity.date} · {activity.notes} · {activity.amount.toFixed(2)}{activity.cardLast4 && ` · Card ••${activity.cardLast4}`}
+                  </li>)}
+                </ul>
+              </details>
+              {overlaps.length > 0 && <p className="text-sm text-slate-600">Link each likely repeat to an existing entry, or import it separately.</p>}
+              {overlaps.map(({ activity, candidates }) => (
+                <label key={activity.plaidTxId} className="block space-y-1 rounded-lg border border-slate-200 p-3 text-sm">
+                  <span className="block">{activity.date} · {activity.notes} · {activity.amount.toFixed(2)}</span>
+                  <select value={choices[activity.plaidTxId] ?? ''} disabled={syncing}
+                    className="w-full rounded-md border border-slate-200 p-1"
+                    onChange={event => {
+                      const value = event.target.value
+                      setChoices(current => ({ ...current, [activity.plaidTxId]: value }))
+                    }}>
+                    <option value="">Choose how to handle this charge</option>
+                    <option value="separate">Import as a separate charge</option>
+                    {candidates.map(candidate => (
+                      <option key={candidate.id} value={candidate.id}
+                        disabled={selectedIds.has(candidate.id) && choices[activity.plaidTxId] !== candidate.id}>
+                        Link to {candidate.date} · {candidate.notes} · {candidate.cardLast4 ? `Card ••${candidate.cardLast4}` : 'Confirm same card'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </>
+          )}
           <button type="button" onClick={saveReview}
-            disabled={syncing || overlaps.some(({ activity }) => !choices[activity.plaidTxId])}
+            disabled={syncing || (!batch.entries.length && !restoreIds.size) || overlaps.some(({ activity }) => !choices[activity.plaidTxId])}
             className="w-full rounded-xl bg-alaska-blue py-3 text-sm font-semibold text-white disabled:opacity-40">
-            {syncing ? 'Saving…' : 'Import Plaid transactions'}
+            {syncing ? 'Saving…' : batch.entries.length && restoreIds.size ? 'Save Plaid review'
+              : batch.entries.length ? 'Import Plaid transactions' : 'Restore selected dates'}
           </button>
           <button type="button" disabled={syncing} onClick={() => setBatch(null)} className="text-sm text-alaska-blue">Discard sync review</button>
         </section>

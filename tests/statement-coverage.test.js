@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { getCardMonths, getStatusBreakdown } from '../src/utils/calculations.js'
-import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, knownAssignmentCards, planStatementImport, statementReviewKey,
+import { activeStatementLedger, canRestorePlaidPostingDate, confirmedCardFields, coveredPlaidDate, knownAssignmentCards, planStatementImport, statementReviewKey,
   unassignedBankImports } from '../src/utils/statementCoverage.js'
 
 const row = { date: '2026-01-26', purchaseDate: '2026-01-24', notes: 'Corner shop', amount: 10, excludedFromCardPoints: false }
@@ -38,6 +38,18 @@ test('statement charges take over one card and date interval and can be undone w
   assert.equal(coveredPlaidDate(outside, periods), false)
   assert.equal(coveredPlaidDate(other, periods), false)
   assert.deepEqual(activeStatementLedger(records), records)
+})
+
+test('a hidden Plaid charge can be restored only with a matching posted transaction outside coverage', () => {
+  const periods = [{ ...statement, matchCardLast4: true }]
+  const saved = { ...estimate, date: '2026-01-25', postedDate: '2026-01-25', plaidTxId: 'same-charge' }
+  const incoming = { ...saved, date: '2026-01-27', postedDate: '2026-01-27' }
+  assert.equal(canRestorePlaidPostingDate(saved, incoming, periods), true)
+  assert.equal(canRestorePlaidPostingDate(saved, saved, periods), false)
+  assert.equal(canRestorePlaidPostingDate(saved, { ...incoming, plaidTxId: 'other-charge' }, periods), false)
+  assert.equal(canRestorePlaidPostingDate(saved, { ...incoming, cardLast4: '5678' }, periods), false)
+  assert.equal(canRestorePlaidPostingDate(saved, { ...incoming, amount: -saved.amount }, periods), false)
+  assert.equal(canRestorePlaidPostingDate({ ...saved, statementMatchKey: 'verified' }, incoming, periods), false)
 })
 
 test('statement-backed, live, and planned points use carry and keep posted bonuses in the baseline', () => {

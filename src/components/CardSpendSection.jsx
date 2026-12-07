@@ -7,19 +7,35 @@ import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
 import StatusPointAmounts from './StatusPointAmounts'
-import { isStatementBacked } from '../utils/statementCoverage'
+import { isBankImport, isStatementBacked } from '../utils/statementCoverage'
 
 const cardMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' })
 
 function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
   const isBonus = activity.type === 'anniversary_bonus'
   const fromStatement = !!activity.statementPeriodId
+  const canEditDate = !isStatementBacked(activity)
   const [date, setDate] = useState(activity.date || '')
   const [excluded, setExcluded] = useState(!!activity.excludedFromCardPoints)
-  useEscapeClose(onClose)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const close = () => { if (!saving) onClose() }
+  useEscapeClose(close)
+
+  async function save() {
+    setSaving(true)
+    setError('')
+    try {
+      await onSave(date, excluded)
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
-    <Modal onClose={onClose} maxWidth="max-w-sm">
+    <Modal onClose={close} maxWidth="max-w-sm">
         <div className="p-5 border-b border-slate-100">
           <h3 className="font-semibold text-slate-800">{fromStatement ? 'Verified statement charge' : isBonus ? 'Anniversary Bonus' : 'Edit Posting Date'}</h3>
           <p className="text-xs text-slate-400 mt-0.5 truncate">{isBonus ? `+${(activity.statusPoints || 0).toLocaleString()} SP` : activity.notes || 'Card Spend'}</p>
@@ -30,14 +46,14 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
             <input
               type="date"
               value={date}
-              disabled={fromStatement}
+              disabled={!canEditDate || saving}
               onChange={e => setDate(e.target.value)}
               className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-alaska-blue"
-              autoFocus={!fromStatement}
+              autoFocus={canEditDate}
             />
           </div>
           {!isBonus && <label className="flex items-center gap-2 text-sm text-slate-600">
-            <input type="checkbox" checked={excluded} disabled={fromStatement} onChange={event => setExcluded(event.target.checked)} />
+            <input type="checkbox" checked={excluded} disabled={fromStatement || saving} onChange={event => setExcluded(event.target.checked)} />
             Exclude from status points
           </label>}
           {activity.plannedAs && (
@@ -46,7 +62,7 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
                 ✓ Matched to <span className="font-medium">{activity.plannedAs.notes || 'projected spend'}</span>
                 <span className="text-green-600/70"> · ${(activity.plannedAs.amount || 0).toLocaleString()} · {activity.plannedAs.date}</span>
               </span>
-              <button onClick={onUnmatch} className="shrink-0 text-alaska-blue hover:underline font-medium">Unmatch</button>
+              <button onClick={onUnmatch} disabled={saving} className="shrink-0 text-alaska-blue hover:underline font-medium">Unmatch</button>
             </div>
           )}
           {date !== activity.date && (
@@ -54,10 +70,11 @@ function EditDateModal({ activity, onSave, onUnmatch, onDelete, onClose }) {
               Moving from {activity.date} → {date}
             </p>
           )}
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         </div>
         {fromStatement ? (
           <button type="button" onClick={onClose} className="w-full border-t border-slate-100 py-3 text-sm font-medium text-alaska-blue">Close</button>
-        ) : <ModalFooter onDelete={onDelete} onCancel={onClose} onSave={() => onSave(date, excluded)} saveDisabled={!date} />}
+        ) : <ModalFooter onDelete={saving ? undefined : onDelete} onCancel={close} onSave={save} saveDisabled={!date || saving} />}
     </Modal>
   )
 }
@@ -121,7 +138,7 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
   )
 }
 
-export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onStatementProjection, onAddManual, onSync, cardConnected }) {
+export default function CardSpendSection({ months, year, cardCharges, onAdd, onDelete, onUpdate, onCorrectDate, onStatementProjection, onAddManual, onSync, cardConnected }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
@@ -137,6 +154,11 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
   const hasCardItems = visibleMonths.length > 0
 
   async function handleSaveDate(newDate, excluded) {
+    if (newDate !== editingActivity.date && isBankImport(editingActivity)) {
+      await onCorrectDate(editingActivity, newDate, { excludedFromCardPoints: excluded })
+      setEditingActivity(null)
+      return
+    }
     const data = {}
     if (newDate !== editingActivity.date) {
       data.date = newDate

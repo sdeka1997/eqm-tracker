@@ -7,7 +7,7 @@ import { hasUnreviewedPlaidOverlap, plaidOverlapCandidates } from '../utils/card
 import { db } from '../firebase'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
 import { getCardMonths, getStatusBreakdown, getToday, projectionSnapshot } from '../utils/calculations'
-import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, isBankImport, isStatementBacked, maxCardAssignments,
+import { activeStatementLedger, canRestorePlaidPostingDate, confirmedCardFields, coveredPlaidDate, isBankImport, isStatementBacked, maxCardAssignments,
   planStatementImport, statementEntryId, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
 
 const cardReviewFields = ['type', 'date', 'amount', 'notes', 'postedDate', 'purchaseDate', 'excludedFromCardPoints',
@@ -411,7 +411,7 @@ export function useActivities(uid, year) {
     await updateDoc(doc(db, 'users', uid, 'activities', id), { ...data, ...yearOf(data) })
   }
 
-  async function correctCardPostingDate(activity, date) {
+  async function correctCardPostingDate(activity, date, { excludedFromCardPoints, plaidMatch } = {}) {
     const parsed = new Date(date)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) ||
       parsed.toISOString().slice(0, 10) !== date || date > getToday()) {
@@ -421,6 +421,10 @@ export function useActivities(uid, year) {
       throw new Error('Verified statement charges use the posting date printed on the PDF.')
     }
     const changes = { date, postedDate: date }
+    if (excludedFromCardPoints !== undefined) {
+      changes.excludedFromCardPoints = excludedFromCardPoints
+      if (!excludedFromCardPoints && activity.statementDuplicate) changes.statementDuplicate = false
+    }
     if (isDemoUid(uid)) return updateActivity(activity.id, changes)
 
     const userRef = doc(db, 'users', uid)
@@ -433,9 +437,13 @@ export function useActivities(uid, year) {
       }
       const coverage = user.data()?.statementImportCoverage || []
       const dates = [saved.postedDate || saved.date, date]
-      if (isBankImport(saved) && coverage.some(period => (!saved.cardLast4 || saved.cardLast4 === period.accountLast4) &&
+      if (plaidMatch) {
+        if (date !== plaidMatch.postedDate || !canRestorePlaidPostingDate(saved, plaidMatch, coverage)) {
+          throw new Error('This Plaid date can no longer be restored. Run sync again.')
+        }
+      } else if (isBankImport(saved) && coverage.some(period => (!saved.cardLast4 || saved.cardLast4 === period.accountLast4) &&
         dates.some(day => day >= period.start && day <= period.end))) {
-        throw new Error('Use the saved bank statement to review this card and date range.')
+        throw new Error('Use the saved bank statement to review this card and date range. The posting date was not changed.')
       }
       transaction.update(ref, { ...changes, ...yearOf(changes) })
       transaction.set(userRef, { cardSyncRevision: (user.data()?.cardSyncRevision || 0) + 1 }, { merge: true })

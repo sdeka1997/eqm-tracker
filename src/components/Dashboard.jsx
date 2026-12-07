@@ -539,7 +539,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Card spend */}
             <div data-tour="card">
-            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onStatementProjection={updateStatementProjection} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
+            <CardSpendSection months={cardMonths} year={year} cardCharges={cardCharges.filter(activity => !activity.excludedFromCardPoints)} onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onCorrectDate={correctCardPostingDate} onStatementProjection={updateStatementProjection} onAddManual={() => setModal('card')} onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
@@ -668,6 +668,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   statementBackup={statementBackup}
                   loadLedger={loadPlaidLedger}
                   onAddActivity={importPlaidActivity}
+                  onCorrectDate={correctCardPostingDate}
                   onCancel={() => setModal(null)}
                 />
               )}
