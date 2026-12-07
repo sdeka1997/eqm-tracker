@@ -390,8 +390,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Status summary + tier progress */}
             <div data-tour="points" className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
-              <div className="flex items-start justify-between gap-2">
-                <div>
+              <div>
+                <div className="flex items-start justify-between gap-2">
                   <button type="button" onClick={() => setShowPlannedPoints(value => !value)}
                     title={togglePointsLabel} aria-label={`${displayedPoints.toLocaleString()} SP. ${togglePointsLabel}`}
                     aria-describedby="dashboard-points-basis"
@@ -399,23 +399,25 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     {displayedPoints.toLocaleString()} <span className="text-xl">SP</span>
                     <span aria-hidden="true" className="ml-2 align-middle text-lg text-slate-500 group-hover:text-alaska-blue">⇄</span>
                   </button>
-                  <div id="dashboard-points-basis" aria-live="polite" className="text-sm text-slate-500 mt-0.5">
-                    {showPlannedPoints ? `Projected for ${year}` : `Earned in ${year}`}
+                  <div className="shrink-0 text-right">
+                    {currentTier ? (
+                      <div>
+                        <div className="font-bold text-slate-800">{currentTier.name}</div>
+                        <div className="text-xs text-slate-500">Tier</div>
+                      </div>
+                    ) : (
+                      <div className="font-medium text-slate-400 text-sm">No tier yet</div>
+                    )}
                   </div>
                 </div>
-                <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
+                  <span id="dashboard-points-basis" aria-live="polite">
+                    {showPlannedPoints ? `Projected for ${year}` : `Earned in ${year}`}
+                  </span>
                   <button type="button" onClick={() => setModal('reconciliation')}
                     className="whitespace-nowrap text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
                     <span aria-hidden="true">🔍</span> Audit
                   </button>
-                  {currentTier ? (
-                    <div>
-                      <div className="font-bold text-slate-800">{currentTier.name}</div>
-                      <div className="text-xs text-slate-500">Tier</div>
-                    </div>
-                  ) : (
-                    <div className="font-medium text-slate-400 text-sm">No tier yet</div>
-                  )}
                 </div>
               </div>
               <TierProgress livePoints={livePoints} displayedPoints={displayedPoints} />
