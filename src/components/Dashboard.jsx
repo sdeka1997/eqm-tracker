@@ -403,7 +403,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     {showPlannedPoints ? `Projected for ${year}` : `Earned in ${year}`}
                   </div>
                 </div>
-                <div className="shrink-0 text-right">
+                <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
+                  <button type="button" onClick={() => setModal('reconciliation')}
+                    className="whitespace-nowrap text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
+                    <span aria-hidden="true">🔍</span> Audit
+                  </button>
                   {currentTier ? (
                     <div>
                       <div className="font-bold text-slate-800">{currentTier.name}</div>
@@ -412,10 +416,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   ) : (
                     <div className="font-medium text-slate-400 text-sm">No tier yet</div>
                   )}
-                  <button type="button" onClick={() => setModal('reconciliation')}
-                    className="mt-2 whitespace-nowrap text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
-                    <span aria-hidden="true">🔍</span> Audit
-                  </button>
                 </div>
               </div>
               <TierProgress livePoints={livePoints} displayedPoints={displayedPoints} />
