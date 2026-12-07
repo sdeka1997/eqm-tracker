@@ -34,6 +34,25 @@ test('a month with no remaining spend compares as zero after a posting date corr
   ])
 })
 
+test('a negative carry balance explains zero points for a month missing an Alaska credit', () => {
+  const report = {
+    start: '2026-08-01', end: '2026-12-04',
+    rows: [{ kind: 'card', status: 'Credited', date: '2026-10-31', points: 4 }],
+  }
+  const activities = [
+    { date: '2026-08-08', amount: 0.75 }, { date: '2026-09-08', amount: -8 },
+    { date: '2026-10-08', amount: 16 }, { date: '2026-11-28', amount: 6 },
+  ].map(activity => ({ type: 'card_spend', ...activity }))
+
+  const { cardRows } = compareAlaskaActivity(report, activities, { today: '2026-12-07' })
+  assert.deepEqual(cardRows.map(row => [row.date, row.result]), [
+    ['2026-11-30', 'No Alaska credit in CSV'],
+    ['2026-10-31', 'Match'],
+    ['2026-09-30', 'N/A'],
+    ['2026-08-31', 'No Alaska credit in CSV'],
+  ])
+})
+
 test('totals compare the CSV dates and account for points before and after the export', () => {
   const report = {
     start: '2026-02-01',

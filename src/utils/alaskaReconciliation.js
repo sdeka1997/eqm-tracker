@@ -275,7 +275,8 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
   const cardRows = rows.filter(row => row.kind === 'card')
   for (const month of cardMonths) {
     if (cardCreditsByMonth.has(month.close.slice(0, 7))) continue
-    cardRows.push({ id: month.close, date: month.close, points: null, trackerPoints: month.spendPoints, result: 'No Alaska credit in CSV', cardMonth: month })
+    const result = month.spendPoints === 0 && month.carry < 0 ? 'N/A' : 'No Alaska credit in CSV'
+    cardRows.push({ id: month.close, date: month.close, points: null, trackerPoints: month.spendPoints, result, cardMonth: month })
   }
   cardRows.sort((a, b) => b.date.localeCompare(a.date))
 

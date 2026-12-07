@@ -12,7 +12,7 @@ export default function ReviewCardSpend({ row, activities, onCorrectDate, onImpo
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const review = row.result !== 'Match'
+  const review = row.result !== 'Match' && row.result !== 'N/A'
   const { month, nearby } = open && review ? cardSpendReviewItems(activities, row.date)
     : { month: row.cardMonth?.items || [], nearby: [] }
 

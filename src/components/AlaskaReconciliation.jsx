@@ -277,9 +277,9 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <span className="text-sm font-medium text-slate-800">{row.date}</span>
                       <span className={`text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700'
-                        : row.result === 'No Alaska credit in CSV' ? 'text-slate-600' : 'text-amber-700'}`}>
+                        : ['N/A', 'No Alaska credit in CSV'].includes(row.result) ? 'text-slate-600' : 'text-amber-700'}`}>
                         {row.result === 'No Alaska credit in CSV' && statusTotals?.cardEnd && row.date > statusTotals.cardEnd
-                          ? 'After latest card credit' : row.result}
+                          ? 'Pending' : row.result}
                       </span>
                     </div>
                     <PointComparison alaska={row.points} tracker={row.trackerPoints} />
