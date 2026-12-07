@@ -21,7 +21,7 @@ const STEPS = [
     title: 'Your status at a glance',
     body: ({ earnedPoints }) => {
       const next = getNextTier(earnedPoints)
-      return `Your current estimate is ${earnedPoints.toLocaleString()} status points this year. The solid bar includes activity through today. The striped part shows planned points from flights, card spend, and other activity.${next ? ` ${next.name} unlocks at ${next.points.toLocaleString()}.` : ''}`
+      return `Your current estimate is ${earnedPoints.toLocaleString()} status points this year. Select the headline to see your total with planned activity. The striped part shows those planned points.${next ? ` ${next.name} unlocks at ${next.points.toLocaleString()}.` : ''}`
     },
   },
   {

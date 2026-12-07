@@ -30,10 +30,9 @@ function zonePct(start, end) {
   return ((end - start) / MAX_POINTS) * 100
 }
 
-export default function TierProgress({ earnedPoints, plannedPoints }) {
-  const totalPoints = earnedPoints + plannedPoints
-  const currentTier = getCurrentTier(earnedPoints)
-  const nextTier = getNextTier(earnedPoints)
+export default function TierProgress({ livePoints, displayedPoints }) {
+  const currentTier = getCurrentTier(livePoints)
+  const nextTier = getNextTier(displayedPoints)
   const barColors = TIER_BAR_COLORS[currentTier?.name ?? null]
 
   // Zone boundaries: [start, end]
@@ -71,11 +70,11 @@ export default function TierProgress({ earnedPoints, plannedPoints }) {
         ))}
 
         {/* Planned overlay — diagonal stripes */}
-        {plannedPoints > 0 && (
+        {displayedPoints > livePoints && (
           <div
             className="absolute left-0 top-0 h-full rounded-full transition-all duration-700"
             style={{
-              width: `${pct(totalPoints)}%`,
+              width: `${pct(displayedPoints)}%`,
               background: `repeating-linear-gradient(45deg, ${hexToRgba(barColors.solid, 0.8)} 0px, ${hexToRgba(barColors.solid, 0.8)} 4px, ${barColors.stripeB} 4px, ${barColors.stripeB} 8px)`,
               boxShadow: `inset 0 0 0 1.5px ${hexToRgba(barColors.solid, 0.7)}`,
             }}
@@ -85,7 +84,7 @@ export default function TierProgress({ earnedPoints, plannedPoints }) {
         {/* Estimate so far */}
         <div
           className="absolute left-0 top-0 h-full rounded-full transition-all duration-500"
-          style={{ width: `${pct(earnedPoints)}%`, background: barColors.solid }}
+          style={{ width: `${pct(livePoints)}%`, background: barColors.solid }}
         />
 
         {/* Tier dividers */}
@@ -114,7 +113,7 @@ export default function TierProgress({ earnedPoints, plannedPoints }) {
       <div className="pt-1 text-right">
         {nextTier ? (
           <span className="text-slate-400 text-xs">
-            {(nextTier.points - earnedPoints).toLocaleString()} SP to {nextTier.name} from this estimate
+            {(nextTier.points - displayedPoints).toLocaleString()} SP to {nextTier.name} from this estimate
           </span>
         ) : (
           <span className="text-xs text-purple-600 font-medium">At the Titanium threshold</span>

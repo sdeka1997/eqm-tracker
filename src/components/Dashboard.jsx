@@ -42,6 +42,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
   const closeTour = () => setTourOpen(false)
   const [year, setYear] = useState(CURRENT_YEAR)
+  const [showPlannedPoints, setShowPlannedPoints] = useState(false)
   const [modal, setModal] = useState(null)
   const [returnToAlaska, setReturnToAlaska] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
@@ -53,7 +54,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
   const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities,
-    livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
+    livePoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
     applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments,
     correctCardPostingDate, unlinkArchivedCardProjection } = useActivities(user.uid, year)
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
@@ -208,7 +209,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     return false
   }, [allActivitiesByPNR, updateActivity])
 
-  const currentTier = getCurrentTier(livePoints)
+  const displayedPoints = showPlannedPoints ? totalPoints : livePoints
+  const togglePointsLabel = showPlannedPoints ? 'Show live status points' : 'Show planned status points'
+  const currentTier = getCurrentTier(displayedPoints)
 
   useEffect(() => {
     if (!['reconciliation', 'card-review', 'statement-fix', 'card-csv-review'].includes(modal)) setReturnToAlaska(false)
@@ -396,12 +399,15 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             <div data-tour="points" className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
               <div className="flex items-start justify-between">
                 <div>
-                  <div className="text-4xl font-black text-alaska-navy">{livePoints.toLocaleString()} <span className="text-xl">SP</span></div>
-                  <div className="text-sm text-slate-500 mt-0.5">
-                    Estimated so far in {year}
-                    {plannedPoints !== 0 && (
-                      <span className="ml-1 text-slate-400">· {totalPoints.toLocaleString()} SP with planned</span>
-                    )}
+                  <button type="button" onClick={() => setShowPlannedPoints(value => !value)}
+                    title={togglePointsLabel} aria-label={`${displayedPoints.toLocaleString()} SP. ${togglePointsLabel}`}
+                    aria-describedby="dashboard-points-basis"
+                    className="group rounded-lg text-left text-4xl font-black text-alaska-navy hover:text-alaska-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-alaska-blue">
+                    {displayedPoints.toLocaleString()} <span className="text-xl">SP</span>
+                    <span aria-hidden="true" className="ml-2 align-middle text-lg text-slate-500 group-hover:text-alaska-blue">⇄</span>
+                  </button>
+                  <div id="dashboard-points-basis" aria-live="polite" className="text-sm text-slate-500 mt-0.5">
+                    {showPlannedPoints ? `Projected with planned activity in ${year}` : `Estimated so far in ${year}`}
                   </div>
                 </div>
                 <div className="text-right">
@@ -415,13 +421,13 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   )}
                 </div>
               </div>
-              <TierProgress earnedPoints={livePoints} plannedPoints={plannedPoints} />
+              <TierProgress livePoints={livePoints} displayedPoints={displayedPoints} />
               {(() => {
                 const rows = [
                   { label: 'Flights', ...statusBreakdown.flights },
                   { label: 'Card Spend', ...statusBreakdown.card },
                   { label: 'Miscellaneous', ...statusBreakdown.misc },
-                ].filter(r => r.earned !== 0 || r.planned !== 0)
+                ].filter(r => r.earned !== 0 || (showPlannedPoints && r.planned !== 0))
 
                 if (rows.length === 0) return null
                 return (
@@ -431,7 +437,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                         <span className="text-slate-400">{r.label}</span>
                         <span className="text-slate-600">
                           {r.earned > 0 ? '+' : ''}{r.earned.toLocaleString()} SP
-                          {r.planned !== 0 && <span className="text-slate-400 ml-1">· {r.planned > 0 ? '+' : ''}{r.planned.toLocaleString()} planned</span>}
+                          {showPlannedPoints && r.planned !== 0 && <span className="text-slate-400 ml-1">· {r.planned > 0 ? '+' : ''}{r.planned.toLocaleString()} planned</span>}
                         </span>
                       </div>
                     ))}
