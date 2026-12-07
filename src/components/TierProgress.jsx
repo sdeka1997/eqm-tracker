@@ -31,9 +31,10 @@ function zonePct(start, end) {
 }
 
 export default function TierProgress({ livePoints, displayedPoints }) {
-  const currentTier = getCurrentTier(livePoints)
+  const liveTier = getCurrentTier(livePoints)
+  const displayedTier = getCurrentTier(displayedPoints)
   const nextTier = getNextTier(displayedPoints)
-  const barColors = TIER_BAR_COLORS[currentTier?.name ?? null]
+  const barColors = TIER_BAR_COLORS[liveTier?.name ?? null]
 
   // Zone boundaries: [start, end]
   const zones = [
@@ -110,13 +111,16 @@ export default function TierProgress({ livePoints, displayedPoints }) {
         ))}
       </div>
 
-      <div className="pt-1 text-right">
+      <div className="flex items-baseline justify-between gap-2 pt-1 text-xs">
+        <span className="text-slate-500">
+          {displayedTier ? <><span className="font-semibold text-slate-800">{displayedTier.name}</span> Tier</> : 'No tier yet'}
+        </span>
         {nextTier ? (
-          <span className="text-slate-400 text-xs">
+          <span className="text-right text-slate-400">
             {(nextTier.points - displayedPoints).toLocaleString()} SP to {nextTier.name}
           </span>
         ) : (
-          <span className="text-xs text-purple-600 font-medium">At the Titanium threshold</span>
+          <span className="text-right font-medium text-purple-600">At the Titanium threshold</span>
         )}
       </div>
     </div>

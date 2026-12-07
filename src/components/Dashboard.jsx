@@ -19,7 +19,7 @@ import CardSpendSection from './CardSpendSection'
 import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
-import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
+import { getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
 import { archivedPlannedPurchases, statementPeriodType, unassignedBankImports } from '../utils/statementCoverage'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
@@ -211,7 +211,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
   const displayedPoints = showPlannedPoints ? totalPoints : livePoints
   const togglePointsLabel = showPlannedPoints ? 'Show live status points' : 'Show planned status points'
-  const currentTier = getCurrentTier(displayedPoints)
 
   useEffect(() => {
     if (!['card-review', 'statement-fix', 'card-csv-review'].includes(modal)) setStatementImportSource(null)
@@ -390,8 +389,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Status summary + tier progress */}
             <div data-tour="points" className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
-              <div>
-                <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start justify-between gap-2">
+                <div>
                   <button type="button" onClick={() => setShowPlannedPoints(value => !value)}
                     title={togglePointsLabel} aria-label={`${displayedPoints.toLocaleString()} SP. ${togglePointsLabel}`}
                     aria-describedby="dashboard-points-basis"
@@ -399,26 +398,14 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     {displayedPoints.toLocaleString()} <span className="text-xl">SP</span>
                     <span aria-hidden="true" className="ml-2 align-middle text-lg text-slate-500 group-hover:text-alaska-blue">⇄</span>
                   </button>
-                  <div className="shrink-0 text-right">
-                    {currentTier ? (
-                      <div>
-                        <div className="font-bold text-slate-800">{currentTier.name}</div>
-                        <div className="text-xs text-slate-500">Tier</div>
-                      </div>
-                    ) : (
-                      <div className="font-medium text-slate-400 text-sm">No tier yet</div>
-                    )}
+                  <div id="dashboard-points-basis" aria-live="polite" className="mt-0.5 text-sm text-slate-500">
+                    {showPlannedPoints ? `Projected for ${year}` : `Earned in ${year}`}
                   </div>
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
-                  <span id="dashboard-points-basis" aria-live="polite">
-                    {showPlannedPoints ? `Projected for ${year}` : `Earned in ${year}`}
-                  </span>
-                  <button type="button" onClick={() => setModal('reconciliation')}
-                    className="whitespace-nowrap text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
-                    <span aria-hidden="true">🔍</span> Audit
-                  </button>
-                </div>
+                <button type="button" onClick={() => setModal('reconciliation')}
+                  className="shrink-0 whitespace-nowrap text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
+                  <span aria-hidden="true">🔍</span> Audit
+                </button>
               </div>
               <TierProgress livePoints={livePoints} displayedPoints={displayedPoints} />
               {(() => {
