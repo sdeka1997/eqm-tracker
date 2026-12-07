@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import FixData from './FixData'
 import ImportInstructions from './ImportInstructions'
 import FileUpload from './FileUpload'
@@ -12,18 +12,22 @@ function netSpend(rows) {
   return rows.reduce((sum, row) => sum + (row.excludedFromCardPoints || row.statementDuplicate ? 0 : Math.round(row.amount * 100)), 0) / 100
 }
 
-export default function StatementImport({ records, year, backup, onSave, onUndo, onLegacyReview, fixing, onFixData,
+export default function StatementImport({ records, year, onSave, onRemove, onLegacyReview, fixing, onFixData,
   onBackToImport, cardAssignmentBackup, onAssignCards, onUndoCardAssignment }) {
   const [files, setFiles] = useState([])
   const [verification, setVerification] = useState(null)
   const reading = verification !== null
   const compactUpload = files.length > 0 || verification?.replacing
   const [saving, setSaving] = useState(false)
-  const [undoing, setUndoing] = useState(false)
+  const [removal, setRemoval] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
   const saved = records.filter(record => record.type === statementPeriodType)
+  useEffect(() => {
+    if (removal && !records.some(record => record.id === removal.id)) setRemoval(null)
+  }, [records, removal])
+
   const { plan, conflict } = useMemo(() => {
     try {
       return { plan: files.length ? planStatementImport(records, files) : null }
@@ -76,16 +80,29 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
     }
   }
 
-  async function apply(undo = false) {
+  async function save() {
     setSaving(true)
     setError('')
     setNotice('')
     try {
-      if (undo) await onUndo(backup.id)
-      else await onSave(files, statementReviewKey(plan))
+      await onSave(files, statementReviewKey(plan))
       setFiles([])
-      setUndoing(false)
-      setNotice(undo ? 'Undid the last statement import.' : 'Statements saved. Covered estimates were archived.')
+      setNotice('Statements saved. Covered estimates were archived.')
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function remove() {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await onRemove(removal)
+      setRemoval(null)
+      setNotice('Statement removed.')
     } catch (error) {
       setError(error.message)
     } finally {
@@ -116,7 +133,7 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
         <FileUpload label={compactUpload ? 'Change statements' : 'Choose statements'}
           dropLabel="Drop PDFs here or click to browse" description="Bank of America statement PDFs"
           busyLabel={reading && verification.total > 1 ? `Verifying statement ${verification.current} of ${verification.total}…` : 'Verifying statement…'}
-          reading={reading} disabled={saving} compact={compactUpload} accept=".pdf,application/pdf" multiple onFiles={upload} />
+          reading={reading} disabled={saving || Boolean(removal)} compact={compactUpload} accept=".pdf,application/pdf" multiple onFiles={upload} />
       </div>
       {(error || conflict) && <p role="alert" className="text-red-700">{error || conflict}</p>}
       {notice && <p role="status" className="text-emerald-700">{notice}</p>}
@@ -131,7 +148,7 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
             </ul>
           </details>
           <p className="text-xs text-slate-600">
-            Saving uses the statements for the dates they cover. The bank imports they replace stop counting and can be restored with Undo.
+            Saving uses the statements for the dates they cover. Removing a saved statement lets the earlier bank imports count again.
           </p>
           <dl className="space-y-1 text-xs text-slate-700">
             <div className="flex justify-between gap-2"><dt>Import {statementRows.length} statement transactions</dt><dd>{currency.format(netSpend(statementRows))} eligible spend</dd></div>
@@ -151,9 +168,9 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
             </div>
           ) : null}
           <div className="flex justify-end">
-            <button type="button" disabled={saving || undoing || backup === undefined || !cardReviewComplete}
-              onClick={() => apply()} className="rounded-xl bg-alaska-blue px-4 py-2 font-semibold text-white disabled:opacity-40">
-              {saving ? 'Saving…' : `Save ${plan.periods.length} ${plan.periods.length === 1 ? 'statement' : 'statements'}`}
+            <button type="button" disabled={saving || Boolean(removal) || !cardReviewComplete}
+              onClick={save} className="rounded-xl bg-alaska-blue px-4 py-2 font-semibold text-white disabled:opacity-40">
+              {saving && !removal ? 'Saving…' : `Save ${plan.periods.length} ${plan.periods.length === 1 ? 'statement' : 'statements'}`}
             </button>
           </div>
         </section>
@@ -162,17 +179,36 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
         <details className="border-t border-slate-200 pt-3 text-xs text-slate-600">
           <summary className="cursor-pointer">Saved statements · {saved.length}</summary>
           <ul className="mt-2 space-y-1">
-            {saved.map(period => <li key={period.id}>Card ending in {period.accountLast4} · {period.start} to {period.end}</li>)}
+            {saved.map(period => (
+              <li key={period.id}>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Card ending in {period.accountLast4} · {period.start} to {period.end}</span>
+                  <button type="button" disabled={saving || reading || Boolean(removal)}
+                    onClick={() => { setRemoval(period); setError(''); setNotice('') }}
+                    aria-label={`Remove statement for card ${period.accountLast4}, ${period.start} to ${period.end}`}
+                    title="Remove statement"
+                    className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-lg text-slate-500 hover:bg-slate-50 hover:text-red-600 disabled:opacity-40">
+                    <span aria-hidden="true">×</span>
+                  </button>
+                </div>
+                {removal?.id === period.id && (
+                  <div className="mb-2 space-y-2 rounded-lg bg-slate-50 p-2">
+                    <p>Remove this statement? Earlier bank transactions for these dates will count again if available.</p>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button type="button" disabled={saving} onClick={() => setRemoval(null)}
+                        className="font-medium text-slate-600 hover:underline disabled:opacity-40">Cancel</button>
+                      <button type="button" disabled={saving} onClick={remove}
+                        className="font-semibold text-red-700 hover:underline disabled:opacity-40">
+                        {saving ? 'Removing…' : 'Remove statement'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            ))}
           </ul>
         </details>
       )}
-      {backup && (undoing ? (
-        <div className="space-y-2 text-xs text-slate-600">
-          <p>Restore the ledger estimates for the last imported statements?</p>
-          <button type="button" disabled={saving} onClick={() => apply(true)} className="mr-3 font-semibold text-alaska-blue">Confirm undo</button>
-          <button type="button" disabled={saving} onClick={() => setUndoing(false)}>Cancel</button>
-        </div>
-      ) : <button type="button" disabled={saving || reading} onClick={() => setUndoing(true)} className="block text-xs text-alaska-blue hover:underline">Undo last statement import</button>)}
       {!saved.length && !files.length && onLegacyReview && (
         <button type="button" disabled={reading || saving} onClick={onLegacyReview} className="block text-xs text-alaska-blue hover:underline">Use a prepared CSV or restore a previous review</button>
       )}

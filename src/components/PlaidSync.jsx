@@ -1,5 +1,5 @@
 import { plaidSyncStart } from '../utils/plaidSync'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useId } from 'react'
 import ImportInstructions from './ImportInstructions'
 import Spinner from './Spinner'
 import SyncActions from './SyncActions'
@@ -55,6 +55,8 @@ export default function PlaidSync({
   const [linkToken, setLinkToken] = useState(null)
 
   const [customStart, setCustomStart] = useState(null)
+  const [showStartDate, setShowStartDate] = useState(false)
+  const startDateId = useId()
   const cutoff = customStart ?? plaidSyncStart(cardCharges, selectedAccountIds)
   const [batch, setBatch] = useState(null)
   const [choices, setChoices] = useState({})
@@ -383,29 +385,33 @@ export default function PlaidSync({
 
   return (
     <div className="space-y-4">
-      <div className="bg-green-50 border border-green-200 rounded-xl p-4 flex items-start gap-2">
-        <span className="text-green-600">✓</span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-slate-800">{institution || 'Bank'} connected</p>
-          {selectedAccountIds.length > 0 && (
-            <p className="text-xs text-slate-500">{selectedAccountIds.length} card{selectedAccountIds.length !== 1 ? 's' : ''} selected</p>
-          )}
-        </div>
-        <button type="button" onClick={handleDisconnect} disabled={disconnecting}
-          className="shrink-0 text-xs text-slate-600 hover:text-red-400 disabled:opacity-40">
-          {disconnecting ? 'Disconnecting…' : 'Disconnect'}
-        </button>
-      </div>
-
       <ImportInstructions title="What this does">
         <p>Fetch posted card transactions for dates without a saved statement. Review the transactions before saving them.</p>
-        <label className="block space-y-1 text-xs font-medium">
-          <span className="block">Import transactions on or after</span>
+        <p className="text-xs text-slate-400">
+          Checking from{' '}
+          <button type="button" aria-expanded={showStartDate} aria-controls={startDateId}
+            onClick={() => setShowStartDate(open => !open)}
+            className="underline decoration-dashed underline-offset-2 hover:text-alaska-blue"
+            title="Change the Plaid start date">{cutoff || 'the earliest available date'}</button>
+        </p>
+      </ImportInstructions>
+      <div id={startDateId} hidden={!showStartDate} className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600">
+        <label className="block space-y-1">
+          <span className="block text-xs font-medium">Import transactions on or after</span>
           <input type="date" value={cutoff} onChange={event => setCustomStart(event.target.value)}
             className="rounded-lg border border-slate-200 px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-alaska-blue" />
         </label>
-        <p className="text-xs text-slate-400">Choose an earlier date to check more history.</p>
-      </ImportInstructions>
+        <p className="mt-1 text-xs text-slate-400">Choose an earlier date to check more history.</p>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+        <span>{institution || 'Bank'} connected{selectedAccountIds.length > 0 &&
+          ` · ${selectedAccountIds.length} card${selectedAccountIds.length !== 1 ? 's' : ''} selected`}</span>
+        <button type="button" onClick={handleDisconnect} disabled={disconnecting}
+          className="shrink-0 hover:text-red-400 disabled:opacity-40">
+          {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+        </button>
+      </div>
 
       {status?.error && (
         <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700">{status.error}</div>

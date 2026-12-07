@@ -55,7 +55,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   )
   const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities,
     livePoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
-    applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments,
+    applyCorrections, restoreCorrections, saveStatementImport, removeStatementImport, saveCardAssignments, undoCardAssignments,
     correctCardPostingDate, unlinkArchivedCardProjection } = useActivities(user.uid, year)
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
   const statementPeriods = useMemo(() => records.filter(record => record.type === statementPeriodType), [records])
@@ -122,7 +122,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
       setStatementBackup(snap.data()?.cardStatementBackup ?? null)
-      setStatementImportBackup(snap.data()?.statementImportBackup ?? null)
       setCardAssignmentBackup(snap.data()?.cardAssignmentBackup ?? null)
       setAlaskaBackup(snap.data()?.alaskaActivityBackup ?? null)
     })
@@ -131,7 +130,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   // Watch Plaid connection state
   const [plaidConnected, setPlaidConnected] = useState(false)
   const [statementBackup, setStatementBackup] = useState(undefined)
-  const [statementImportBackup, setStatementImportBackup] = useState(undefined)
   const [cardAssignmentBackup, setCardAssignmentBackup] = useState(undefined)
   const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
@@ -603,8 +601,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 </div>
               )}
               {['card-review', 'statement-fix'].includes(modal) && (
-                <StatementImport records={records} year={year} backup={statementImportBackup}
-                  onSave={saveStatementImport} onUndo={undoStatementImport} onLegacyReview={() => setModal('card-csv-review')}
+                <StatementImport records={records} year={year}
+                  onSave={saveStatementImport} onRemove={removeStatementImport} onLegacyReview={() => setModal('card-csv-review')}
                   fixing={modal === 'statement-fix'} onFixData={() => setModal('statement-fix')} onBackToImport={() => setModal('card-review')}
                   cardAssignmentBackup={cardAssignmentBackup} onAssignCards={saveCardAssignments} onUndoCardAssignment={undoCardAssignments} />
               )}
