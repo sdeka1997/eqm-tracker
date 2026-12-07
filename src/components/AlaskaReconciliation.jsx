@@ -1,6 +1,6 @@
 import ReconciliationUpload from './ReconciliationUpload'
 import { useState } from 'react'
-import { compareAlaskaActivity, parseAlaskaActivity } from '../utils/alaskaReconciliation'
+import { compareAlaskaActivity, compareStatusTotals, parseAlaskaActivity } from '../utils/alaskaReconciliation'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -15,6 +15,42 @@ function PointComparison({ alaska, tracker }) {
 }
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const pointGroups = { flights: 'Flights', card: 'Card spend and bonuses', misc: 'Miscellaneous' }
+
+function StatusTotals({ report, comparison }) {
+  const { end, groups, totals } = comparison
+  return (
+    <section className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm" aria-label="Compare status point totals">
+      <h3 className="font-semibold text-slate-800">Status point totals</h3>
+      <p className="text-xs text-slate-600">{report.start} to {end} · Alaska credits and tracker estimates for the same dates</p>
+      <table className="w-full text-right text-xs tabular-nums">
+        <thead className="text-slate-600">
+          <tr><th scope="col" className="text-left">Category</th><th scope="col">Alaska</th><th scope="col">Tracker</th><th scope="col">Gap</th></tr>
+        </thead>
+        <tbody>
+          {[...groups, totals].map(row => (
+            <tr key={row.group || 'total'} className={`border-t border-slate-200 ${row.group ? '' : 'font-semibold'}`}>
+              <th scope="row" className="py-1.5 text-left font-medium">{row.group ? pointGroups[row.group] : 'Total'}</th>
+              <td className="pl-2">{row.alaska.toLocaleString()}</td>
+              <td className="pl-2">{row.tracker.toLocaleString()}</td>
+              <td className="pl-2">{row.difference > 0 ? '+' : ''}{row.difference.toLocaleString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {totals.before !== 0 && (
+        <p className="text-xs text-slate-600">Tracker before the CSV period · {totals.before.toLocaleString()} SP</p>
+      )}
+      {groups.some(({ after }) => after !== 0) && (
+        <p className="text-xs text-slate-600">
+          Tracker after {end} · {groups.filter(({ after }) => after !== 0)
+            .map(({ group, after }) => `${pointGroups[group]} ${after > 0 ? '+' : ''}${after.toLocaleString()} SP`).join(' · ')}
+        </p>
+      )}
+      <p className="text-xs font-medium text-slate-800">Dashboard estimate · {totals.current.toLocaleString()} SP</p>
+    </section>
+  )
+}
 
 function OtherFlightPicker({ row, flights, value, disabled, onChange }) {
   const [date, setDate] = useState(row.date)
@@ -84,6 +120,7 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
     rows: report.rows.filter(row => row.date.startsWith(`${year}-`)),
   } : null
   const comparison = scopedReport ? compareAlaskaActivity(scopedReport, activities) : null
+  const statusTotals = scopedReport ? compareStatusTotals(scopedReport, activities, year) : null
 
   const available = comparison?.manualFlightOptions || []
   const actionRows = (comparison?.rows || []).filter(row => row.change || row.canChooseFlight && available.length)
@@ -131,12 +168,9 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
       {report && !scopedReport && <p className="text-sm text-slate-600">This file has no activity in {year}. Change the dashboard year to compare a different year.</p>}
       {comparison && (
         <div className="space-y-4">
+          {statusTotals && <StatusTotals report={scopedReport} comparison={statusTotals} />}
           <div className="rounded-xl bg-slate-50 p-3">
             <h3 className="mb-1 font-semibold text-slate-800">Reconciliation findings</h3>
-            <div className="text-sm font-semibold text-slate-800">{scopedReport.start} to {scopedReport.end}</div>
-            <p className="mt-1 text-xs text-slate-500">
-              {comparison.totals.alaska.toLocaleString()} Alaska SP in this file for {year}
-            </p>
             {comparison.totals.compared > 0 && (
               <p className="mt-1 text-xs text-slate-700">
                 {comparison.totals.compared} compared · {comparison.rows.filter(row => row.result === 'Points differ').length} with different points.

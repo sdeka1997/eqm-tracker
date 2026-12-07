@@ -1,5 +1,5 @@
 import { readRecords } from './csv.js'
-import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardMonths } from './calculations.js'
+import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardMonths, getStatusBreakdown } from './calculations.js'
 
 const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
 const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
@@ -68,6 +68,35 @@ export function parseAlaskaActivity(text) {
   const dates = rows.map(row => row.date).sort()
   return { start: dates[0], end: dates.at(-1), rows: rows.filter(row => row.points !== 0 ||
     (row.status.toLowerCase() === 'credited' && (row.key || row.kind === 'card' || row.kind === 'bonus'))) }
+}
+
+export function compareStatusTotals(report, activities, year, today = getToday()) {
+  const end = report.end < today ? report.end : today
+  if (end < report.start) return null
+
+  const yearActivities = activities.filter(activity => activity.year === year)
+  const trackerOn = date => getStatusBreakdown(yearActivities, getCardMonths(activities, year, date), date)
+  const beforeStart = new Date(Date.parse(report.start) - 86400000).toISOString().slice(0, 10)
+  const before = trackerOn(beforeStart)
+  const through = trackerOn(end)
+  const current = trackerOn(today)
+  const alaska = { flights: 0, card: 0, misc: 0 }
+  for (const row of report.rows) {
+    if (row.date < report.start || row.date > end) continue
+    const group = row.kind === 'flight' ? 'flights' : row.kind === 'other' ? 'misc' : 'card'
+    alaska[group] += row.points
+  }
+
+  const groups = Object.keys(alaska).map(group => {
+    const tracker = through[group].earned - before[group].earned
+    return {
+      group, alaska: alaska[group], tracker, difference: tracker - alaska[group],
+      before: before[group].earned, after: current[group].earned - through[group].earned, current: current[group].earned,
+    }
+  })
+  const totals = Object.fromEntries(['alaska', 'tracker', 'difference', 'before', 'after', 'current']
+    .map(field => [field, groups.reduce((sum, group) => sum + group[field], 0)]))
+  return { end, groups, totals }
 }
 
 function miscKey(date, label, points) {
