@@ -139,7 +139,7 @@ function ProjectionModal({ projection, transactions, onSave, onMatch, onDelete, 
 }
 
 export default function CardSpendSection({ months, year, cardCharges, archivedPurchases = [], onAdd, onDelete, onUpdate, onCorrectDate,
-  onStatementProjection, onUnlinkArchived, onAddManual, onSync, onReconcile, cardConnected }) {
+  onStatementProjection, onUnlinkArchived, onAddManual, onSync, onImportStatements, cardConnected }) {
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
@@ -183,7 +183,7 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
               <h2 className="font-semibold text-slate-800">Card Spend</h2>
               <button onClick={onAddManual} className="text-xs text-alaska-blue hover:underline font-medium">+ Add</button>
             </div>
-            {(onReconcile || showSync) && (
+            {(onImportStatements || showSync) && (
               <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
                 {showSync && (
                   <button type="button" onClick={onSync}
@@ -191,10 +191,10 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
                     💳 Sync
                   </button>
                 )}
-                {onReconcile && (
-                  <button type="button" onClick={onReconcile}
+                {onImportStatements && (
+                  <button type="button" onClick={onImportStatements}
                     className="text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
-                    <span aria-hidden="true">📄</span> Reconcile
+                    <span aria-hidden="true">📄</span> Statements
                   </button>
                 )}
               </div>

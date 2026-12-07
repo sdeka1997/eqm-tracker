@@ -304,13 +304,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     <div className="text-xs font-medium text-slate-700 truncate">{user.displayName}</div>
                     <div className="text-xs text-slate-400 truncate">{user.email}</div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => { setShowProfileMenu(false); setModal('reconciliation') }}
-                    className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
-                  >
-                    Audit
-                  </button>
                   {!demo && unassignedImports.length > 0 && (
                     <button type="button" onClick={() => { setShowProfileMenu(false); setModal('fix-data') }}
                       className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-600 transition-colors hover:bg-slate-50">
@@ -397,7 +390,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
 
             {/* Status summary + tier progress */}
             <div data-tour="points" className="bg-white rounded-2xl shadow-sm border border-slate-100 p-5 space-y-4">
-              <div className="flex items-start justify-between">
+              <div className="flex items-start justify-between gap-2">
                 <div>
                   <button type="button" onClick={() => setShowPlannedPoints(value => !value)}
                     title={togglePointsLabel} aria-label={`${displayedPoints.toLocaleString()} SP. ${togglePointsLabel}`}
@@ -410,7 +403,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     {showPlannedPoints ? `Projected for ${year}` : `Earned in ${year}`}
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="shrink-0 text-right">
                   {currentTier ? (
                     <div>
                       <div className="font-bold text-slate-800">{currentTier.name}</div>
@@ -419,6 +412,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   ) : (
                     <div className="font-medium text-slate-400 text-sm">No tier yet</div>
                   )}
+                  <button type="button" onClick={() => setModal('reconciliation')}
+                    className="mt-2 whitespace-nowrap text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
+                    <span aria-hidden="true">🔍</span> Audit
+                  </button>
                 </div>
               </div>
               <TierProgress livePoints={livePoints} displayedPoints={displayedPoints} />
@@ -542,7 +539,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               archivedPurchases={archivedPurchases} onUnlinkArchived={unlinkArchivedCardProjection}
               onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onCorrectDate={correctCardPostingDate}
               onStatementProjection={updateStatementProjection} onAddManual={() => setModal('card')}
-              onSync={() => setModal('plaid')} onReconcile={demo ? undefined : () => setModal('card-review')}
+              onSync={() => setModal('plaid')} onImportStatements={demo ? undefined : () => setModal('card-review')}
               cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
@@ -567,10 +564,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
           <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
-              {(['reconciliation', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal)
+              {(['card-csv-review', 'fix-data', 'statement-fix'].includes(modal)
                 || (modal === 'card-review' && statementImportSource)) && (
                 <button type="button" aria-label="Back" onClick={() => {
-                  if (modal === 'reconciliation' || modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
+                  if (modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
                   else if (modal === 'card-review') setModal(statementImportSource)
                   else setModal('card-review')
                 }}
