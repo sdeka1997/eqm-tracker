@@ -27,6 +27,25 @@ export function unassignedBankImports(records) {
     && !coveredByStatement(record, periods))
 }
 
+export function knownAssignmentCards(records, verifiedCard) {
+  const accountsByLast4 = new Map()
+  for (const record of records) {
+    const period = record.type === statementPeriodType
+    if (!period && !isBankImport(record)) continue
+    const last4 = period ? record.accountLast4 : record.cardLast4
+    if (!/^\d{4}$/.test(last4)) continue
+    if (!accountsByLast4.has(last4)) accountsByLast4.set(last4, new Set())
+    const accountKey = period ? record.accountKey : record.statementAccountKey
+    if (accountKey) accountsByLast4.get(last4).add(accountKey)
+  }
+  const cards = [...accountsByLast4].flatMap(([last4, accounts]) => {
+    if (last4 === verifiedCard?.last4) return []
+    if (accounts.size > 1) return []
+    return [{ last4, accountKey: [...accounts][0] }]
+  }).sort((a, b) => a.last4.localeCompare(b.last4))
+  return verifiedCard ? [verifiedCard, ...cards] : cards
+}
+
 export function confirmedCardFields(card) {
   return { cardLast4: card.last4, cardAssignmentConfirmed: true,
     ...(card.accountKey ? { statementAccountKey: card.accountKey } : {}) }

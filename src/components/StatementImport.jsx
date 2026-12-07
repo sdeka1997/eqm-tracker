@@ -14,7 +14,9 @@ function netSpend(rows) {
 export default function StatementImport({ records, year, backup, onSave, onUndo, onLegacyReview, fixing, onFixData,
   onBackToImport, cardAssignmentBackup, onAssignCards, onUndoCardAssignment }) {
   const [files, setFiles] = useState([])
-  const [reading, setReading] = useState(false)
+  const [verification, setVerification] = useState(null)
+  const reading = verification !== null
+  const compactUpload = files.length > 0 || verification?.replacing
   const [saving, setSaving] = useState(false)
   const [undoing, setUndoing] = useState(false)
   const [error, setError] = useState('')
@@ -41,10 +43,11 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
     const input = Array.from(event.target.files)
     event.target.value = ''
     if (!input.length) return
+    const replacing = files.length > 0
     setFiles([])
     setError('')
     setNotice('')
-    setReading(true)
+    setVerification({ current: 1, total: input.length, replacing })
     try {
       const [{ getDocument, GlobalWorkerOptions }, { default: workerUrl }] = await Promise.all([
         import('pdfjs-dist/legacy/build/pdf.mjs'),
@@ -53,6 +56,7 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
       GlobalWorkerOptions.workerSrc = workerUrl
       const verified = []
       for (const file of input) {
+        setVerification({ current: verified.length + 1, total: input.length, replacing })
         try {
           if (!/\.pdf$/i.test(file.name)) throw new Error('Choose a Bank of America PDF.')
           const statement = await readBankOfAmericaStatement(new Uint8Array(await file.arrayBuffer()), getDocument)
@@ -70,7 +74,7 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
     } catch (error) {
       setError(error.message)
     } finally {
-      setReading(false)
+      setVerification(null)
     }
   }
 
@@ -100,10 +104,11 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
 
   return (
     <div className="space-y-4 text-sm">
-      <div className={files.length ? 'flex justify-end' : undefined}>
-        <ReconciliationUpload label={files.length ? 'Change statements' : 'Choose statements'}
-          description="Bank of America PDFs for one card" busyLabel="Verifying statements…"
-          reading={reading} disabled={saving} compact={files.length > 0} accept=".pdf,application/pdf" multiple onChange={upload} />
+      <div className={compactUpload ? 'flex justify-end' : undefined}>
+        <ReconciliationUpload label={compactUpload ? 'Change statements' : 'Choose statements'}
+          description="Bank of America PDFs for one card"
+          busyLabel={reading && verification.total > 1 ? `Verifying statement ${verification.current} of ${verification.total}…` : 'Verifying statement…'}
+          reading={reading} disabled={saving} compact={compactUpload} accept=".pdf,application/pdf" multiple onChange={upload} />
       </div>
       {(error || conflict) && <p role="alert" className="text-red-700">{error || conflict}</p>}
       {notice && <p role="status" className="text-emerald-700">{notice}</p>}

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { getCardMonths } from '../utils/calculations'
-import { activeStatementLedger, confirmedCardFields, coveredByStatement, maxCardAssignments,
+import { activeStatementLedger, confirmedCardFields, coveredByStatement, knownAssignmentCards, maxCardAssignments,
   statementPeriodType } from '../utils/statementCoverage'
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 
-export default function FixData({ records, entries, year, verifiedCard, backup, onSave, onUndo, onBack }) {
-  const [last4, setLast4] = useState(verifiedCard?.last4 || '')
+export default function FixData({ records, entries, year, verifiedCard, backup, onSave, onUndo, onBack, onIdentifyCard }) {
+  const [chosenCard, setChosenCard] = useState(null)
   const [selected, setSelected] = useState(new Set())
   const [saving, setSaving] = useState(false)
   const [confirmUndo, setConfirmUndo] = useState(false)
@@ -14,14 +14,14 @@ export default function FixData({ records, entries, year, verifiedCard, backup, 
   const [error, setError] = useState('')
 
   const periods = records.filter(record => record.type === statementPeriodType)
-  const savedCard = periods.find(period => period.accountLast4 === last4)
-  const target = last4 === verifiedCard?.last4 ? verifiedCard : { last4, accountKey: savedCard?.accountKey }
-  const validCard = /^\d{4}$/.test(last4)
-  const eligible = entries.filter(entry => !entry.cardLast4 || entry.cardLast4 === last4)
+  const cards = knownAssignmentCards(records, verifiedCard)
+  const target = cards.find(card => card.last4 === chosenCard) || (cards.length === 1 ? cards[0] : verifiedCard)
+  const last4 = target?.last4
+  const eligible = target ? entries.filter(entry => !entry.cardLast4 || entry.cardLast4 === last4) : []
   const bulkEntries = eligible.slice(0, maxCardAssignments)
   const assignments = eligible.filter(entry => selected.has(entry.id))
   const allChecked = bulkEntries.length > 0 && bulkEntries.every(entry => selected.has(entry.id))
-  const fields = confirmedCardFields(target)
+  const fields = target ? confirmedCardFields(target) : {}
   const affected = assignments.filter(entry => coveredByStatement({ ...entry, ...fields }, periods)).length
   const points = ledger => getCardMonths(activeStatementLedger(ledger), year).reduce((total, month) => total + month.spendPoints, 0)
   const pointsBefore = affected ? points(records) : 0
@@ -59,19 +59,32 @@ export default function FixData({ records, entries, year, verifiedCard, backup, 
       {notice && <p role="status" className="text-emerald-700">{notice}</p>}
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {entries.length ? (
-        <section className="space-y-3 rounded-xl border border-slate-200 p-3" aria-label="Assign older bank imports to a card">
-          <h3 className="font-semibold text-slate-800">{entries.length} older {entries.length === 1 ? 'import needs' : 'imports need'} a card assignment</h3>
-          <p className="text-xs text-slate-600">Choose a card and select its entries. This updates their saved card details for future statement imports.</p>
-          <label className="block w-fit text-xs text-slate-700">
-            Card’s last four digits
-            <input value={last4} type="text" inputMode="numeric" autoComplete="off" maxLength={4} disabled={saving}
-              onChange={event => { setLast4(event.target.value.replace(/\D/g, '')); setSelected(new Set()) }}
-              className="mt-1 block w-28 rounded-lg border border-slate-200 bg-white px-3 py-1.5 tabular-nums" />
-          </label>
+        <section className="space-y-3" aria-label="Assign older bank imports to a card">
+          <div>
+            <h3 className="font-semibold text-slate-800">{entries.length} older {entries.length === 1 ? 'import needs' : 'imports need'} a card assignment</h3>
+            <p className="mt-1 text-xs text-slate-600">Select the entries that belong to the card so future statements can replace them.</p>
+          </div>
+          {cards.length === 1 && <p className="rounded-lg bg-slate-50 px-3 py-2 font-medium text-slate-800">Card ending in {last4}</p>}
+          {cards.length > 1 && (
+            <label className="block w-fit text-xs font-medium text-slate-700">
+              Assign to card
+              <select value={last4 || ''} disabled={saving} onChange={event => { setChosenCard(event.target.value); setSelected(new Set()) }}
+                className="mt-1 block rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                <option value="" disabled>Choose a card</option>
+                {cards.map(card => <option key={card.last4} value={card.last4}>Card ending in {card.last4}</option>)}
+              </select>
+            </label>
+          )}
+          {cards.length === 0 && (
+            <p className="text-xs text-slate-600">
+              Upload a bank statement to identify the card.{' '}
+              {onIdentifyCard && <button type="button" onClick={onIdentifyCard} className="font-semibold text-alaska-blue hover:underline">Choose statements</button>}
+            </p>
+          )}
           {eligible.length > 0 && (
             <>
               <label className="flex items-start gap-2 font-medium text-slate-800">
-                <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" disabled={saving || !validCard} checked={allChecked}
+                <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" disabled={saving} checked={allChecked}
                   ref={input => { if (input) input.indeterminate = assignments.length > 0 && !allChecked }}
                   onChange={event => setSelected(new Set(event.target.checked ? bulkEntries.map(({ id }) => id) : []))} />
                 <span>{eligible.length === 1 ? 'Select this entry'
@@ -84,7 +97,7 @@ export default function FixData({ records, entries, year, verifiedCard, backup, 
                     <li key={entry.id} className="py-2">
                       <label className="flex items-start justify-between gap-3">
                         <span className="flex min-w-0 items-start gap-2">
-                          <input type="checkbox" className="mt-0.5" disabled={saving || !validCard} checked={selected.has(entry.id)} onChange={event => {
+                          <input type="checkbox" className="mt-0.5" disabled={saving} checked={selected.has(entry.id)} onChange={event => {
                             const checked = event.target.checked
                             setSelected(current => {
                               const next = new Set(current)
@@ -110,10 +123,14 @@ export default function FixData({ records, entries, year, verifiedCard, backup, 
             </p>
           )}
           {assignments.length > maxCardAssignments && <p className="text-xs text-slate-600">Save up to {maxCardAssignments} assignments at a time.</p>}
-          <button type="button" disabled={saving || confirmUndo || backup === undefined || !validCard || !assignments.length || assignments.length > maxCardAssignments}
-            onClick={() => apply()} className="rounded-lg bg-alaska-blue px-4 py-2 font-semibold text-white disabled:opacity-40">
-            {saving ? 'Saving…' : `Assign ${assignments.length || 'selected'} ${assignments.length === 1 ? 'entry' : 'entries'} to ${validCard ? last4 : 'card'}`}
-          </button>
+          {target && (
+            <div className="flex justify-end">
+              <button type="button" disabled={saving || confirmUndo || backup === undefined || !assignments.length || assignments.length > maxCardAssignments}
+                onClick={() => apply()} className="rounded-lg bg-alaska-blue px-4 py-2 font-semibold text-white disabled:opacity-40">
+                {saving ? 'Saving…' : assignments.length ? `Assign ${assignments.length} ${assignments.length === 1 ? 'entry' : 'entries'} to ${last4}` : 'Assign selected entries'}
+              </button>
+            </div>
+          )}
         </section>
       ) : <p className="text-slate-600">All older imports in this review have a card assignment.</p>}
       {backup && (confirmUndo ? (

@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { getCardMonths } from '../src/utils/calculations.js'
-import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, planStatementImport, statementReviewKey,
+import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, knownAssignmentCards, planStatementImport, statementReviewKey,
   unassignedBankImports } from '../src/utils/statementCoverage.js'
 
 const row = { date: '2026-01-26', purchaseDate: '2026-01-24', notes: 'Corner shop', amount: 10, excludedFromCardPoints: false }
 const statement = { accountKey: 'bank-a', accountLast4: '1234', start: '2025-12-27', end: '2026-01-26', fingerprint: 'original', rows: [row] }
 const estimate = { ...row, id: 'plaid', type: 'card_spend', source: 'plaid', cardLast4: '1234', plaidAccountId: 'plaid-a' }
+
+test('card assignments offer known bank cards and reuse the account verified by the uploaded statement', () => {
+  const manual = { ...row, type: 'card_spend', cardLast4: '5678' }
+  const assumed = { ...estimate, id: 'another-bank-import', cardLast4: '9876', statementAccountKey: 'other-key' }
+  const duplicate = { ...estimate, id: 'another-purchase' }
+  assert.deepEqual(knownAssignmentCards([estimate, duplicate, manual, assumed]), [
+    { last4: '1234', accountKey: undefined }, { last4: '9876', accountKey: 'other-key' },
+  ])
+  const verifiedCard = { last4: '1234', accountKey: 'bank-a' }
+  assert.deepEqual(knownAssignmentCards([estimate, duplicate, manual], verifiedCard), [verifiedCard])
+  assert.deepEqual(knownAssignmentCards([assumed, { ...assumed, id: 'collision', statementAccountKey: 'conflict' }]), [])
+})
 
 test('statement charges take over one card and date interval and can be undone without mutating the originals', () => {
   const outside = { ...estimate, id: 'after', date: '2026-01-27', postedDate: '2026-01-27' }

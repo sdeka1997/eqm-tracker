@@ -85,7 +85,7 @@ function OtherFlightPicker({ row, flights, value, disabled, onChange }) {
 export default function AlaskaReconciliation({ activities, year, demo, backup, onApply, onRestore }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
-  const [reading, setReading] = useState(false)
+  const [reading, setReading] = useState(null)
   const [selected, setSelected] = useState({})
   const [manualChoices, setManualChoices] = useState({})
   const [saving, setSaving] = useState(false)
@@ -100,15 +100,15 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
     setManualChoices({})
     setNotice('')
     setError('')
-    setReading(true)
+    setReading(report ? 'replacement' : 'initial')
     try {
       if (file.size > 5 * 1024 * 1024) throw new Error('Choose an Alaska CSV smaller than 5 MB.')
       const parsed = parseAlaskaActivity(await file.text())
-      setReport(parsed)
+      setReport({ ...parsed, fileName: file.name })
     } catch (err) {
       setError(err.message || 'The CSV could not be read.')
     } finally {
-      setReading(false)
+      setReading(null)
     }
   }
 
@@ -152,17 +152,22 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
     }
   }
 
+  const compactUpload = Boolean(report) || reading === 'replacement'
   return (
     <div className="space-y-4">
-      <ReconciliationUpload
-        label={report ? 'Choose a different CSV' : 'Choose Alaska CSV'}
-        description="Alaska Points Activity export"
-        busyLabel="Reading activity…"
-        reading={reading}
-        disabled={saving}
-        accept=".csv,text/csv"
-        onChange={readFile}
-      />
+      <div className={compactUpload ? 'flex items-center gap-2' : undefined}>
+        {compactUpload && <span className="min-w-0 flex-1 truncate text-xs text-slate-600" title={report?.fileName}>{report?.fileName}</span>}
+        <ReconciliationUpload
+          label={compactUpload ? 'Change CSV' : 'Choose Alaska CSV'}
+          description="Alaska Points Activity export"
+          busyLabel="Reading activity…"
+          reading={Boolean(reading)}
+          disabled={saving}
+          compact={compactUpload}
+          accept=".csv,text/csv"
+          onChange={readFile}
+        />
+      </div>
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {report && !scopedReport && <p className="text-sm text-slate-600">This file has no activity in {year}. Change the dashboard year to compare a different year.</p>}

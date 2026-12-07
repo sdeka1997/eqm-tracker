@@ -302,6 +302,13 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   >
                     Reconcile activity
                   </button>
+                  {!demo && unassignedImports.length > 0 && (
+                    <button type="button" onClick={() => { setShowProfileMenu(false); setModal('fix-data') }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-600 transition-colors hover:bg-slate-50">
+                      <span aria-hidden="true" className="text-amber-700">⚠</span>
+                      Fix data
+                    </button>
+                  )}
                   <button
                     onClick={() => { setShowProfileMenu(false); onSignOut() }}
                     className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
@@ -544,7 +551,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
           <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
               {['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) && (
-                <button type="button" aria-label="Back" onClick={() => setModal(['card-csv-review', 'statement-fix'].includes(modal) ? 'card-review' : 'reconcile')}
+                <button type="button" aria-label="Back" onClick={() => {
+                  if (modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
+                  else setModal(['card-csv-review', 'statement-fix'].includes(modal) ? 'card-review' : 'reconcile')
+                }}
                   className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xl text-slate-600 hover:bg-slate-50">
                   <span aria-hidden="true">←</span>
                 </button>
@@ -579,18 +589,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                       <span className="block text-sm text-slate-600">Use statement charges for the dates they cover.</span>
                     </button>
                   )}
-                  {!demo && (unassignedImports.length > 0 || cardAssignmentBackup) && (
-                    <button type="button" onClick={() => setModal('fix-data')}
-                      className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
-                      <span className="block font-medium text-slate-800">
-                        {unassignedImports.length > 0 && <span aria-hidden="true" className="mr-1 text-amber-700">⚠</span>}
-                        Fix data
-                      </span>
-                      <span className="block text-sm text-slate-600">{unassignedImports.length > 0
-                        ? `${unassignedImports.length} older ${unassignedImports.length === 1 ? 'import needs' : 'imports need'} a card assignment.`
-                        : 'Review your last card assignment.'}</span>
-                    </button>
-                  )}
                 </div>
               )}
               {modal === 'reconciliation' && (
@@ -606,7 +604,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               )}
               {modal === 'fix-data' && (
                 <FixData records={records} entries={unassignedImports} year={year} backup={cardAssignmentBackup}
-                  onSave={saveCardAssignments} onUndo={undoCardAssignments} />
+                  onSave={saveCardAssignments} onUndo={undoCardAssignments} onIdentifyCard={() => setModal('card-review')} />
               )}
               {modal === 'card-csv-review' && (
                 <CardStatementReview activities={allActivities} year={year} backup={statementBackup} csvOnly
