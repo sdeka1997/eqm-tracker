@@ -355,6 +355,48 @@ export function statementDuplicateGroups(rows, retainedByKey, unmatched, card) {
   })
 }
 
+export function compareStatementSpend(statements, year, activities, nextActivities) {
+  const yearStart = `${year}-01-01`
+  const yearEnd = `${year}-12-31`
+  const periods = statements.filter(({ start, end }) => end >= yearStart && start <= yearEnd)
+  if (!periods.length) return null
+
+  const { accountKey, accountLast4 } = periods[0]
+  const start = periods.reduce((earliest, period) => period.start < earliest ? period.start : earliest, yearEnd)
+  const end = periods.reduce((latest, period) => period.end > latest ? period.end : latest, yearStart)
+  const covered = date => date >= yearStart && date <= yearEnd
+    && periods.some(period => date >= period.start && date <= period.end)
+  const months = new Map()
+  const totals = { statement: 0, tracker: 0, after: 0 }
+  const counts = { statement: 0, tracker: 0 }
+  function add(entry, date, field) {
+    const month = date.slice(0, 7)
+    if (!months.has(month)) months.set(month, { month, statement: 0, tracker: 0, after: 0 })
+    const cents = Math.round(entry.amount * 100)
+    months.get(month)[field] += cents
+    totals[field] += cents
+    if (field !== 'after') counts[field]++
+  }
+  for (const { rows } of periods) {
+    for (const row of rows) {
+      if (!row.excludedFromCardPoints && covered(row.date)) add(row, row.date, 'statement')
+    }
+  }
+  let unknownCard = 0
+  for (const [field, ledger] of [['tracker', activities], ['after', nextActivities]]) {
+    for (const activity of ledger) {
+      const date = activity.postedDate || activity.date
+      if (activity.type !== 'card_spend' || activity.excludedFromCardPoints || activity.statementDuplicate || !covered(date)
+        || (activity.cardLast4 && activity.cardLast4 !== accountLast4)
+        || (activity.statementAccountKey && activity.statementAccountKey !== accountKey)) continue
+      add(activity, date, field)
+      if (field === 'tracker' && !activity.cardLast4 && !activity.statementAccountKey) unknownCard++
+    }
+  }
+  return { start: start < yearStart ? yearStart : start, end: end > yearEnd ? yearEnd : end,
+    months: [...months.values()].sort((a, b) => a.month.localeCompare(b.month)), totals, counts, unknownCard }
+}
+
 export function hasUnreviewedPlaidOverlap(changes, activities) {
   const stagedMatches = new Set(changes.filter(({ activity, data }) => activity && data.statementMatchKey)
     .map(({ activity }) => activity.id))

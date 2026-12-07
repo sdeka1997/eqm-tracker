@@ -1,7 +1,7 @@
 import StatementMatchSearch from './StatementMatchSearch'
 import ReconciliationUpload from './ReconciliationUpload'
 import { useMemo, useRef, useState } from 'react'
-import { alaskaTicketNumber, cardActivityTicketNumber, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, plaidTicketReport, sameStatementAmount, statementCorrection, statementDuplicateGroups, statementRowIdentity } from '../utils/cardStatement'
+import { alaskaTicketNumber, cardActivityTicketNumber, compareStatementSpend, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, plaidTicketReport, sameStatementAmount, statementCorrection, statementDuplicateGroups, statementRowIdentity } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
 import { isStatementBillPayment, readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
 import { shiftDate } from '../utils/plaidSync'
@@ -11,6 +11,41 @@ const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD
 
 function describeActivity(activity) {
   return `${activity.postedDate || activity.date} · ${activity.notes || 'Card spend'} · ${money.format(activity.amount)}`
+}
+
+function StatementSpend({ comparison }) {
+  const { start, end, months, totals, counts, unknownCard } = comparison
+  const showAfter = months.some(row => row.tracker !== row.after)
+  return (
+    <details className="rounded-xl border border-slate-200 px-3 py-2">
+      <summary className="cursor-pointer font-medium">Net spend through {end}</summary>
+      <p className="mt-2 text-xs text-slate-600">{start} to {end} · Posting dates covered by the uploaded statements</p>
+      <p className="mt-1 text-xs text-slate-600">Eligible transactions · {counts.statement.toLocaleString()} on statements · {counts.tracker.toLocaleString()} in tracker</p>
+      {unknownCard > 0 && (
+        <p className="mt-1 text-xs text-slate-600">The tracker total includes {unknownCard} {unknownCard === 1 ? 'entry' : 'entries'} without a saved card number.</p>
+      )}
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full text-right text-xs tabular-nums" aria-label="Compare eligible card spend">
+          <thead className="text-slate-600">
+            <tr>
+              <th scope="col" className="text-left">Month</th><th scope="col">Statements</th><th scope="col">Tracker</th>
+              {showAfter && <th scope="col">After saving</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {[...months, totals].map(row => (
+              <tr key={row.month || 'total'} className={`border-t border-slate-200 ${row.month ? '' : 'font-semibold'}`}>
+                <th scope="row" className="py-1.5 text-left font-medium">{row.month || 'Total'}</th>
+                <td className="pl-2">{money.format(row.statement / 100)}</td>
+                <td className="pl-2">{money.format(row.tracker / 100)}</td>
+                {showAfter && <td className="pl-2">{money.format(row.after / 100)}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  )
 }
 
 export default function CardStatementReview({ activities, year, backup, loadPlaidHistory, onApply, onRestore, onClose }) {
@@ -190,6 +225,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
     ...activities.map(activity => ({ ...activity, ...updates.get(activity.id) })),
     ...additions.map(({ data }) => data),
   ]
+  const statementSpend = compareStatementSpend(statements, year, activities, nextActivities)
   const pointsByMonth = ledger => new Map([...affectedYears].flatMap(affectedYear =>
     getCardMonths(ledger, affectedYear).map(month => [month.close, month.spendPoints])))
   const before = pointsByMonth(activities)
@@ -385,6 +421,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
       </div>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {rows.length > 0 && <>
+        {statementSpend && <StatementSpend comparison={statementSpend} />}
         {canCheckPlaid && (
           <div className="space-y-1">
             <button type="button" disabled={saving || checkingPlaid || !!plaidHistory} onClick={checkPlaidHistory}

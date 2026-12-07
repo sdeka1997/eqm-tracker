@@ -1,11 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { historicalPlaidTickets, identifyStatementRows, matchCardStatement, plaidTicketReport, statementDuplicateGroups } from '../src/utils/cardStatement.js'
+import { compareStatementSpend, historicalPlaidTickets, identifyStatementRows, matchCardStatement, plaidTicketReport, statementDuplicateGroups } from '../src/utils/cardStatement.js'
 
 const firstCharge = { date: '2026-05-07', notes: 'North Cafe', amount: 6.54 }
 const secondCharge = { ...firstCharge, date: '2026-05-11', notes: 'South Bakery' }
 const firstEntry = { ...firstCharge, type: 'card_spend', id: 'first' }
 const secondEntry = { ...secondCharge, type: 'card_spend', id: 'second' }
+
+test('statement spend uses only covered posting dates within the selected year', () => {
+  const card = { accountKey: 'card', accountLast4: '1234' }
+  const purchase = { type: 'card_spend', date: '2026-01-01', amount: 10 }
+  const refund = { ...purchase, date: '2026-03-26', amount: -4 }
+  const fee = { ...refund, amount: 20, excludedFromCardPoints: true }
+  const statements = [
+    { ...card, start: '2025-12-27', end: '2026-01-26', rows: [purchase, { ...purchase, date: '2025-12-31' }] },
+    { ...card, start: '2026-03-01', end: '2026-03-26', rows: [refund, fee] },
+  ]
+  const copies = [purchase, { ...purchase, cardLast4: card.accountLast4 }]
+  const ledger = [...copies, { ...refund, date: '2026-03-27', postedDate: refund.date, cardLast4: card.accountLast4 }, fee,
+    { ...purchase, date: '2026-02-01' }, { ...purchase, date: '2026-03-27' }, { ...purchase, cardLast4: '9876' }]
+  const result = compareStatementSpend(statements, 2026, ledger, [{ ...purchase, excludedFromCardPoints: true }, ...ledger.slice(1)])
+  assert.deepEqual(result, {
+    start: '2026-01-01', end: '2026-03-26', unknownCard: 1,
+    months: [{ month: '2026-01', statement: 1000, tracker: 2000, after: 1000 }, { month: '2026-03', statement: -400, tracker: -400, after: -400 }],
+    totals: { statement: 600, tracker: 1600, after: 600 }, counts: { statement: 2, tracker: 3 },
+  })
+})
 
 test('same-day refunds can be staged as extra copies once each distinct statement row has a verified match', () => {
   const card = { accountKey: 'card', accountLast4: '4321' }
