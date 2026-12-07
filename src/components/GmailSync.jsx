@@ -3,7 +3,10 @@ import { useState, useEffect, useRef, useId } from 'react'
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import { syncFlightsFromGmail } from '../utils/gmailSync'
+import ImportInstructions from './ImportInstructions'
 import Spinner from './Spinner'
+import SyncActions from './SyncActions'
+import { SyncProgress, SyncResult } from './SyncStatus'
 
 function timeAgo(isoString) {
   if (!isoString) return null
@@ -229,8 +232,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
           </div>
         ) : (
           <>
-            <div className="bg-slate-50 rounded-xl p-4 text-sm text-slate-600 space-y-1.5">
-              <p className="font-semibold text-slate-800">What this does</p>
+            <ImportInstructions title="What this does">
               <p>Searches Gmail for new flight emails since your last poll, extracts flight details using Gemini AI, and adds them to your review queue.</p>
               <p className="text-xs text-slate-400">
                 {lastPoll ? `Last polled ${timeAgo(lastPoll)}` : 'First poll'} · Searching from{' '}
@@ -239,7 +241,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
                   className="underline decoration-dashed underline-offset-2 hover:text-alaska-blue"
                   title="Open custom sync range">{defaultSinceDate}</button>
               </p>
-            </div>
+            </ImportInstructions>
             {showRange && (
               <fieldset id={rangeId} className="space-y-3 rounded-xl border border-slate-200 px-3 pb-3 text-sm text-slate-700">
                 <legend className="px-1 text-xs font-semibold">Developer tools · Custom sync range</legend>
@@ -274,14 +276,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
             {testResult && (
               <p className="text-xs text-slate-500 bg-slate-50 rounded-lg px-3 py-2 break-all">{testResult}</p>
             )}
-            <div className="flex gap-2">
-              <button onClick={onCancel} className="flex-1 border border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-medium hover:bg-slate-50">
-                Cancel
-              </button>
-              <button onClick={() => runSync(currentToken)} className="flex-1 bg-alaska-teal hover:bg-teal-700 text-white py-2.5 rounded-xl text-sm font-semibold transition-colors">
-                Sync from Gmail
-              </button>
-            </div>
+            <SyncActions onCancel={onCancel} onSync={() => runSync(currentToken)} label="Sync from Gmail" />
           </>
         )}
       </div>
@@ -289,23 +284,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
   }
 
   if (state === 'loading') {
-    return (
-      <div className="text-center py-8 space-y-3">
-        <Spinner color="teal" className="mx-auto" />
-        <p className="text-sm font-medium text-slate-700">{progress.step}</p>
-        {progress.total > 0 && (
-          <div className="max-w-xs mx-auto">
-            <div className="w-full bg-slate-100 rounded-full h-1.5">
-              <div
-                className="bg-alaska-teal h-1.5 rounded-full transition-all duration-200"
-                style={{ width: `${Math.round((progress.current / progress.total) * 100)}%` }}
-              />
-            </div>
-            <p className="text-xs text-slate-400 mt-1">{progress.current} / {progress.total}</p>
-          </div>
-        )}
-      </div>
-    )
+    return <SyncProgress label={progress.step} current={progress.current} total={progress.total} />
   }
 
   if (state === 'error') {
@@ -363,16 +342,13 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
       batch_failed:        'Not read (Gemini error)',
     }
     return (
-      <div className="space-y-4">
-        <div className="text-center py-4 space-y-2">
-          <div className="text-4xl mb-3">📋</div>
-          <p className="font-semibold text-slate-800">{summary.added} flight{summary.added !== 1 ? 's' : ''} added to review queue</p>
+      <SyncResult title={summary.added ? `${summary.added} flight${summary.added !== 1 ? 's' : ''} added to review queue` : 'No new flights added'} onDone={onCancel} summary={<>
           {summary.suppressed > 0 && <p className="text-sm text-slate-600">{summary.suppressed} matching cancelled flight{summary.suppressed === 1 ? '' : 's'} skipped</p>}
           {summary.cancelled > 0 && (
             <p className="text-sm text-amber-600">{summary.cancelled} flagged as possibly cancelled</p>
           )}
-          <p className="text-sm text-slate-500">Review and confirm each one on your dashboard</p>
-        </div>
+          {summary.added > 0 && <p className="text-sm text-slate-500">Review and confirm each one on your dashboard</p>}
+        </>}>
         {summary.failedBatches?.length > 0 && (
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800 space-y-1">
             <p className="font-semibold">
@@ -423,8 +399,7 @@ export default function GmailSync({ uid, accessToken, earningMethod, onAddPendin
             )}
           </div>
         )}
-        <button onClick={onCancel} className="w-full bg-alaska-teal text-white px-6 py-2 rounded-xl text-sm font-medium">Done</button>
-      </div>
+      </SyncResult>
     )
   }
 

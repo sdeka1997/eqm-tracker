@@ -567,10 +567,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
           <div className={`dashboard-dialog bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
-              {(['reconciliation', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal)
+              {(['card-csv-review', 'fix-data', 'statement-fix'].includes(modal)
                 || (modal === 'card-review' && statementImportSource)) && (
                 <button type="button" aria-label="Back" onClick={() => {
-                  if (modal === 'reconciliation' || modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
+                  if (modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
                   else if (modal === 'card-review') setModal(statementImportSource)
                   else setModal('card-review')
                 }}
@@ -581,7 +581,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               <h2 className="flex-1 font-semibold text-slate-800">
                 {modal === 'flight'     && '✈️ Add Flight'}
                 {modal === 'card'       && '💳 Card Spend'}
-                {modal === 'plaid'      && '💳 Sync Atmos Card'}
+                {modal === 'plaid'      && '💳 Sync from Plaid'}
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
                 {modal === 'reconciliation' && <><span aria-hidden="true">🔍</span> Audit Alaska activity</>}

@@ -188,7 +188,7 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
                 {showSync && (
                   <button type="button" onClick={onSync}
                     className="text-xs border border-slate-200 text-slate-500 hover:border-alaska-teal hover:text-alaska-teal px-2.5 py-0.5 rounded-full transition-colors">
-                    💳 Sync
+                    💳 Plaid
                   </button>
                 )}
                 {onImportStatements && (

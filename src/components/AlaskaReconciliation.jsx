@@ -1,4 +1,5 @@
-import ReconciliationUpload from './ReconciliationUpload'
+import ImportInstructions from './ImportInstructions'
+import FileUpload from './FileUpload'
 import ReviewCardSpend from './ReviewCardSpend'
 import { useState } from 'react'
 import { compareAlaskaActivity, compareStatusTotals, parseAlaskaActivity } from '../utils/alaskaReconciliation'
@@ -121,10 +122,7 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [restoreId, setRestoreId] = useState(null)
-  async function readFile(event) {
-    const file = event.target.files[0]
-    if (!file) return
-    event.target.value = ''
+  async function readFile([file]) {
     setReport(null)
     setSelected({})
     setManualChoices({})
@@ -185,17 +183,28 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
   const compactUpload = Boolean(report) || reading === 'replacement'
   return (
     <div className="space-y-4" data-wide-review={comparison || reading === 'replacement' ? '' : undefined}>
+      {!compactUpload && (
+        <ImportInstructions title="What this does">
+          <p>Compare the tracker’s estimates with the status points Alaska credited.</p>
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>Open <a href="https://www.alaskaair.com/atmosrewards/account/activity" target="_blank" rel="noreferrer"
+              className="font-medium text-alaska-blue hover:underline">Alaska Points Activity</a> and choose a date range.</li>
+            <li>Select <strong>Export to Excel</strong>, then upload the downloaded CSV here.</li>
+          </ol>
+        </ImportInstructions>
+      )}
       <div className={compactUpload ? 'flex items-center gap-2' : undefined}>
         {compactUpload && <span className="min-w-0 flex-1 truncate text-xs text-slate-600" title={report?.fileName}>{report?.fileName}</span>}
-        <ReconciliationUpload
+        <FileUpload
           label={compactUpload ? 'Change CSV' : 'Choose Alaska CSV'}
-          description="Alaska Points Activity export"
+          dropLabel="Drop CSV here or click to browse"
+          description="Alaska Points Activity CSV"
           busyLabel="Reading activity…"
           reading={Boolean(reading)}
           disabled={saving}
           compact={compactUpload}
           accept=".csv,text/csv"
-          onChange={readFile}
+          onFiles={readFile}
         />
       </div>
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}

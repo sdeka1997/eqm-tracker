@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import FixData from './FixData'
-import ReconciliationUpload from './ReconciliationUpload'
+import ImportInstructions from './ImportInstructions'
+import FileUpload from './FileUpload'
 import { getCardMonths } from '../utils/calculations'
 import { readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
 import { activeStatementLedger, planStatementImport, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
@@ -39,10 +40,7 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
   const savedPoints = showImpact ? points([...records, ...plan.periods]) : 0
   const pointsDelta = savedPoints - currentPoints
 
-  async function upload(event) {
-    const input = Array.from(event.target.files)
-    event.target.value = ''
-    if (!input.length) return
+  async function upload(input) {
     const replacing = files.length > 0
     setFiles([])
     setError('')
@@ -104,11 +102,21 @@ export default function StatementImport({ records, year, backup, onSave, onUndo,
 
   return (
     <div className="space-y-4 text-sm" data-wide-review={plan?.periods.length > 0 || verification?.replacing ? '' : undefined}>
+      {!compactUpload && (
+        <ImportInstructions title="What this does">
+          <p>Use the bank’s posted transactions for the dates your statements cover.</p>
+          <ol className="list-decimal space-y-1 pl-4">
+            <li>In Bank of America, open your card’s <strong>Statements &amp; Documents</strong>.</li>
+            <li>Download the statement PDFs for one card and upload them here.</li>
+            <li>Review the import before saving.</li>
+          </ol>
+        </ImportInstructions>
+      )}
       <div className={compactUpload ? 'flex justify-end' : undefined}>
-        <ReconciliationUpload label={compactUpload ? 'Change statements' : 'Choose statements'}
-          description="Bank of America PDFs for one card"
+        <FileUpload label={compactUpload ? 'Change statements' : 'Choose statements'}
+          dropLabel="Drop PDFs here or click to browse" description="Bank of America statement PDFs"
           busyLabel={reading && verification.total > 1 ? `Verifying statement ${verification.current} of ${verification.total}…` : 'Verifying statement…'}
-          reading={reading} disabled={saving} compact={compactUpload} accept=".pdf,application/pdf" multiple onChange={upload} />
+          reading={reading} disabled={saving} compact={compactUpload} accept=".pdf,application/pdf" multiple onFiles={upload} />
       </div>
       {(error || conflict) && <p role="alert" className="text-red-700">{error || conflict}</p>}
       {notice && <p role="status" className="text-emerald-700">{notice}</p>}
