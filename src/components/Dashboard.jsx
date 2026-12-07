@@ -309,7 +309,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     onClick={() => { setShowProfileMenu(false); setModal('reconciliation') }}
                     className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
                   >
-                    Reconcile with Alaska
+                    Audit
                   </button>
                   {!demo && unassignedImports.length > 0 && (
                     <button type="button" onClick={() => { setShowProfileMenu(false); setModal('fix-data') }}
