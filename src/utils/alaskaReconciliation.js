@@ -1,5 +1,6 @@
 import { readRecords } from './csv.js'
-import { countsTowardStatus, isFlight, isManualFlight, getToday, getCardMonths } from './calculations.js'
+import { countsTowardStatus, isFlight, isManualFlight, getToday, getMonthEnd, getCardMonths, getStatusBreakdown } from './calculations.js'
+import { isStatementBacked } from './statementCoverage.js'
 
 const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
 const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
@@ -68,6 +69,93 @@ export function parseAlaskaActivity(text) {
   const dates = rows.map(row => row.date).sort()
   return { start: dates[0], end: dates.at(-1), rows: rows.filter(row => row.points !== 0 ||
     (row.status.toLowerCase() === 'credited' && (row.key || row.kind === 'card' || row.kind === 'bonus'))) }
+}
+
+function cardSpendPoints(months) {
+  return months.reduce((total, month) => total + month.spendPoints, 0)
+}
+
+function plaidSpendEstimate(activities, periods, year, start, end, months) {
+  const latestByCard = new Map()
+  for (const period of periods) {
+    const end = latestByCard.get(period.accountLast4)
+    if (!end || period.end > end) latestByCard.set(period.accountLast4, period.end)
+  }
+  const cutoffs = new Set()
+  const plaidOutside = new Set()
+  for (const activity of activities) {
+    const cutoff = latestByCard.get(activity.cardLast4)
+    if (cutoff && activity.date > cutoff && activity.date >= start && activity.date <= end &&
+      activity.type === 'card_spend' && !activity.excludedFromCardPoints && !isStatementBacked(activity) &&
+      (activity.source === 'plaid' || activity.plaidTxId || activity.plaidTxAliases?.length)) {
+      cutoffs.add(cutoff)
+      plaidOutside.add(activity)
+    }
+  }
+  if (!plaidOutside.size) return { points: 0, statementCutoff: null }
+  const withoutPlaidOutside = getCardMonths(activities.filter(activity => !plaidOutside.has(activity)), year, end)
+  return {
+    points: cardSpendPoints(months) - cardSpendPoints(withoutPlaidOutside),
+    statementCutoff: cutoffs.size === 1 ? [...cutoffs][0] : null,
+  }
+}
+
+export function compareStatusTotals(report, activities, year, today = getToday(), periods = []) {
+  const end = report.end < today ? report.end : today
+  if (end < report.start) return null
+
+  const yearActivities = activities.filter(activity => activity.year === year)
+  const beforeStart = new Date(Date.parse(report.start) - 86400000).toISOString().slice(0, 10)
+  const beforeMonths = getCardMonths(activities, year, beforeStart)
+  const throughMonths = getCardMonths(activities, year, end)
+  const currentMonths = end === today ? throughMonths : getCardMonths(activities, year, today)
+  const alaska = { flights: 0, card: 0, bonus: 0, misc: 0 }
+  let cardEnd = null
+  for (const row of report.rows) {
+    if (row.date < report.start || row.date > end) continue
+    const group = row.kind === 'flight' ? 'flights' : row.kind === 'other' ? 'misc' : row.kind
+    alaska[group] += row.points
+    if (group === 'card' && (!cardEnd || row.date > cardEnd)) cardEnd = row.date
+  }
+  const cardThroughMonths = cardEnd === end ? throughMonths : cardEnd ? getCardMonths(activities, year, cardEnd) : beforeMonths
+  const trackerAt = (months, date) => {
+    const points = getStatusBreakdown(yearActivities, months, date)
+    const card = cardSpendPoints(months)
+    return { flights: points.flights.earned, card, bonus: points.card.earned - card, misc: points.misc.earned }
+  }
+  const before = trackerAt(beforeMonths, beforeStart)
+  const through = trackerAt(throughMonths, end)
+  through.card = cardSpendPoints(cardThroughMonths)
+  const current = trackerAt(currentMonths, today)
+
+  const groups = Object.keys(alaska).map(group => {
+    const tracker = through[group] - before[group]
+    return {
+      group, alaska: alaska[group], tracker, difference: tracker - alaska[group],
+      before: before[group], after: current[group] - through[group], current: current[group],
+    }
+  })
+  const totals = Object.fromEntries(['alaska', 'tracker', 'difference', 'before', 'after', 'current']
+    .map(field => [field, groups.reduce((sum, group) => sum + group[field], 0)]))
+  const plaidCompared = cardEnd ? plaidSpendEstimate(activities, periods, year, report.start, cardEnd, cardThroughMonths) : null
+  const laterStart = cardEnd ? new Date(Date.parse(cardEnd) + 86400000).toISOString().slice(0, 10) : report.start
+  const plaidLater = plaidSpendEstimate(activities, periods, year, laterStart, today, currentMonths)
+  return { end, cardEnd, groups, totals, plaidCompared, plaidLater }
+}
+
+export function cardSpendReviewItems(activities, date, today = getToday()) {
+  const [year, month] = date.split('-').map(Number)
+  // Include the three posting days on either side of the calendar month.
+  const first = new Date(Date.UTC(year, month - 1, -2)).toISOString().slice(0, 10)
+  const last = new Date(Date.UTC(year, month, 3)).toISOString().slice(0, 10)
+  const monthKey = date.slice(0, 7)
+  const charges = activities.filter(item => item.type === 'card_spend' &&
+    item.date >= first && item.date <= last && item.date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date))
+  return {
+    month: charges.filter(item => item.date.startsWith(monthKey)),
+    nearby: charges.filter(item => !item.date.startsWith(monthKey)),
+  }
 }
 
 function miscKey(date, label, points) {
@@ -165,7 +253,7 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     const cardMonth = isCard ? byClose.get(row.date) : undefined
     const uniqueCardCredit = cardCreditsByMonth.get(row.date.slice(0, 7)) === 1
     const trackerPoints = isCard
-      ? (uniqueCardCredit ? cardMonth?.spendPoints ?? null : null)
+      ? (uniqueCardCredit && row.date <= today && row.date === getMonthEnd(row.date) ? cardMonth?.spendPoints ?? 0 : null)
       : (matchedActivity ? matchedActivity.statusPoints || 0 : null)
     const result = trackerPoints !== null ? (trackerPoints === row.points ? 'Match' : 'Points differ')
       : !row.key || duplicate || suggestedFlight ? 'Needs review' : 'Alaska only'
@@ -187,7 +275,8 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
   const cardRows = rows.filter(row => row.kind === 'card')
   for (const month of cardMonths) {
     if (cardCreditsByMonth.has(month.close.slice(0, 7))) continue
-    cardRows.push({ id: month.close, date: month.close, points: null, trackerPoints: month.spendPoints, result: 'No Alaska credit in CSV', cardMonth: month })
+    const result = month.spendPoints === 0 && month.carry < 0 ? 'N/A' : 'No Alaska credit in CSV'
+    cardRows.push({ id: month.close, date: month.close, points: null, trackerPoints: month.spendPoints, result, cardMonth: month })
   }
   cardRows.sort((a, b) => b.date.localeCompare(a.date))
 

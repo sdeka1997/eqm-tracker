@@ -40,7 +40,7 @@ function MiscEditModal({ item = {}, onSave, onDelete, onClose }) {
 export default function MiscSection({ activities, onAdd, onUpdate, onDelete }) {
   const [editing, setEditing] = useState(null)
   const [adding, setAdding] = useState(false)
-  const { requestDelete, undo, queue: undoQueue, pendingIds } = useUndoDelete(onDelete)
+  const { requestDelete, undo, queue: undoQueue, pendingIds, deleteError } = useUndoDelete(onDelete, activities)
   const miscItems = activities.filter(a => a.type === 'misc' && !pendingIds.has(a.id))
 
   return (
@@ -52,7 +52,7 @@ export default function MiscSection({ activities, onAdd, onUpdate, onDelete }) {
         </div>
       </div>
 
-      <UndoToasts queue={undoQueue} onUndo={undo} />
+      <UndoToasts queue={undoQueue} onUndo={undo} error={deleteError} />
 
       {miscItems.length === 0 && (
         <p className="text-sm text-slate-400 text-center py-4">No entries yet — click + Add to get started</p>

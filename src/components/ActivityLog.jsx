@@ -122,7 +122,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
   const currentMonth = new Date().toISOString().slice(0, 7)
   const [expanded, setExpanded] = useState(() => new Set(['__default__']))
   const [editing, setEditing] = useState(null)
-  const { requestDelete, undo, queue: undoQueue, pendingIds } = useUndoDelete(onDelete)
+  const { requestDelete, undo, queue: undoQueue, pendingIds, deleteError } = useUndoDelete(onDelete, activities)
   const deleteFlight = f => requestDelete(f.id, `${f.origin} → ${f.destination}`)
 
   const flights = activities.filter(a => isFlight(a) && !pendingIds.has(a.id))
@@ -130,7 +130,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
   if (flights.length === 0) {
     return (
       <>
-      <UndoToasts queue={undoQueue} onUndo={undo} />
+      <UndoToasts queue={undoQueue} onUndo={undo} error={deleteError} />
       <div className="text-center py-12 text-slate-400">
         <div className="text-4xl mb-3">✈️</div>
         <p className="font-medium">No flights yet</p>
@@ -225,12 +225,13 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
           onClose={() => setEditing(null)}
         />
       )}
-      <UndoToasts queue={undoQueue} onUndo={undo} />
+      <UndoToasts queue={undoQueue} onUndo={undo} error={deleteError} />
       <div className="space-y-2">
         {months.map(month => {
           const items = byMonth[month]
           const monthSP = items.reduce((sum, f) => sum + (countsTowardStatus(f) ? (f.statusPoints || 0) : 0), 0)
           const overdueCount = items.filter(f => isManualFlightOverdue(f)).length
+          const cancellationCount = items.filter(f => f.possibleCancellation).length
           const isDefault = expanded.has('__default__')
           const isOpen = isDefault ? month >= currentMonth : expanded.has(month)
 
@@ -249,17 +250,24 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
           return (
             <div key={month} className="border border-slate-100 rounded-xl overflow-hidden">
               <button
+                type="button"
+                aria-expanded={isOpen}
                 onClick={toggleMonth}
-                className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 transition-colors text-left"
+                className="w-full flex items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50 transition-colors text-left"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="text-sm font-semibold text-slate-800">{formatMonth(month)}</span>
                   <span className="text-xs text-slate-400">{items.length} flight{items.length !== 1 ? 's' : ''}</span>
                   {overdueCount > 0 && (
                     <span className="text-xs font-medium text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">{overdueCount} overdue</span>
                   )}
+                  {cancellationCount > 0 && !isOpen && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">
+                      {cancellationCount} {cancellationCount === 1 ? 'cancellation' : 'cancellations'} to review
+                    </span>
+                  )}
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex shrink-0 items-center gap-3">
                   <span className="text-sm font-bold text-alaska-blue">+{monthSP.toLocaleString()} SP</span>
                   <span className="text-slate-300 text-xs">{isOpen ? '▲' : '▼'}</span>
                 </div>

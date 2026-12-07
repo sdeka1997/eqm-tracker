@@ -1,24 +1,46 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-// Deletes after a short delay so an Undo toast can cancel it. Items waiting to
-// be deleted are in pendingIds; callers hide them so the delete feels instant.
-export function useUndoDelete(onDelete, delayMs = 4000) {
-  const [queue, setQueue] = useState([]) // [{ id, label, timeoutId }]
+// Keep a deleted item hidden until the activity list reflects the saved deletion.
+export function useUndoDelete(onDelete, activities, delayMs = 4000) {
+  const [queue, setQueue] = useState([])
+  const [deleteError, setDeleteError] = useState('')
+  const timers = useRef(new Map())
+
+  useEffect(() => {
+    const completed = new Set(queue.filter(entry => entry.status === 'deleted' &&
+      !activities.some(activity => activity.id === entry.id)).map(entry => entry.id))
+    if (completed.size) setQueue(current => current.filter(entry => !completed.has(entry.id)))
+  }, [activities, queue])
+
+  function setStatus(id, status) {
+    setQueue(current => current.map(entry => entry.id === id ? { ...entry, status } : entry))
+  }
 
   function requestDelete(id, label) {
-    const timeoutId = setTimeout(() => {
-      onDelete(id)
-      setQueue(q => q.filter(u => u.id !== id))
+    if (timers.current.has(id) || queue.some(entry => entry.id === id)) return
+    setDeleteError('')
+    const timeoutId = setTimeout(async () => {
+      timers.current.delete(id)
+      setStatus(id, 'saving')
+      try {
+        await onDelete(id)
+        setStatus(id, 'deleted')
+      } catch {
+        setDeleteError(`Could not delete ${label}. Try again.`)
+        setQueue(current => current.filter(entry => entry.id !== id))
+      }
     }, delayMs)
-    setQueue(q => [...q, { id, label, timeoutId }])
+    timers.current.set(id, timeoutId)
+    setQueue(current => [...current, { id, label, status: 'queued' }])
   }
 
   function undo(id) {
-    const entry = queue.find(u => u.id === id)
-    if (entry) clearTimeout(entry.timeoutId)
-    setQueue(q => q.filter(u => u.id !== id))
+    if (!timers.current.has(id)) return
+    clearTimeout(timers.current.get(id))
+    timers.current.delete(id)
+    setQueue(current => current.filter(entry => entry.id !== id))
   }
 
-  const pendingIds = new Set(queue.map(u => u.id))
-  return { requestDelete, undo, queue, pendingIds }
+  const pendingIds = new Set(queue.map(entry => entry.id))
+  return { requestDelete, undo, queue: queue.filter(entry => entry.status !== 'deleted'), pendingIds, deleteError }
 }

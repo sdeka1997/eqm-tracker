@@ -19,18 +19,6 @@ input, select, textarea {
 
 :root { color-scheme: light; }
 
-.theme-select {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-  color: #334155;
-}
-
-.tracker-header .theme-select {
-  background: #173c58;
-  border-color: #6a879d;
-  color: #f8fafc;
-}
-
 :root[data-theme='dark'] {
   color-scheme: dark;
   --page: #0c1421;
@@ -46,7 +34,6 @@ input, select, textarea {
 
 [data-theme='dark'] body { background: var(--page); color: var(--primary-text); }
 [data-theme='dark'] .tracker-header { background: #10243a; border-bottom: 1px solid var(--line); }
-[data-theme='dark'] .theme-select { background: var(--subtle); border-color: var(--line); color: var(--primary-text); }
 
 [data-theme='dark'] .bg-white { background-color: var(--surface); }
 [data-theme='dark'] .bg-white\/70 { background-color: rgb(20 31 48 / .88); }
