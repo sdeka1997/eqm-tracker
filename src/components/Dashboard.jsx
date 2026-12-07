@@ -407,7 +407,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     <span aria-hidden="true" className="ml-2 align-middle text-lg text-slate-500 group-hover:text-alaska-blue">⇄</span>
                   </button>
                   <div id="dashboard-points-basis" aria-live="polite" className="text-sm text-slate-500 mt-0.5">
-                    {showPlannedPoints ? `Projected with planned activity in ${year}` : `Estimated so far in ${year}`}
+                    {showPlannedPoints ? `Projected for ${year}` : `Earned in ${year}`}
                   </div>
                 </div>
                 <div className="text-right">

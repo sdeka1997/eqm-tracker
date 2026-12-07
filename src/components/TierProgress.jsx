@@ -113,7 +113,7 @@ export default function TierProgress({ livePoints, displayedPoints }) {
       <div className="pt-1 text-right">
         {nextTier ? (
           <span className="text-slate-400 text-xs">
-            {(nextTier.points - displayedPoints).toLocaleString()} SP to {nextTier.name} from this estimate
+            {(nextTier.points - displayedPoints).toLocaleString()} SP to {nextTier.name}
           </span>
         ) : (
           <span className="text-xs text-purple-600 font-medium">At the Titanium threshold</span>
