@@ -1,5 +1,6 @@
 import { readRecords } from './csv.js'
 import { countsTowardStatus, isFlight, isManualFlight, getToday, getMonthEnd, getCardMonths, getStatusBreakdown } from './calculations.js'
+import { isStatementBacked } from './statementCoverage.js'
 
 const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
 const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
@@ -70,16 +71,50 @@ export function parseAlaskaActivity(text) {
     (row.status.toLowerCase() === 'credited' && (row.key || row.kind === 'card' || row.kind === 'bonus'))) }
 }
 
-export function compareStatusTotals(report, activities, year, today = getToday()) {
+function explainCardEstimate(report, activities, periods, year, end, beforeMonths, throughMonths) {
+  const latestByCard = new Map()
+  for (const period of periods) {
+    const end = latestByCard.get(period.accountLast4)
+    if (!end || period.end > end) latestByCard.set(period.accountLast4, period.end)
+  }
+  const cutoffs = new Set()
+  const plaidOutside = new Set()
+  for (const activity of activities) {
+    const cutoff = latestByCard.get(activity.cardLast4)
+    if (cutoff && activity.date > cutoff && activity.date >= report.start && activity.date <= end &&
+      activity.type === 'card_spend' && !activity.excludedFromCardPoints && !isStatementBacked(activity) &&
+      (activity.source === 'plaid' || activity.plaidTxId || activity.plaidTxAliases?.length)) {
+      cutoffs.add(cutoff)
+      plaidOutside.add(activity)
+    }
+  }
+  const withoutPlaidOutside = plaidOutside.size
+    ? getCardMonths(activities.filter(activity => !plaidOutside.has(activity)), year, end)
+    : throughMonths
+  const sumSpendPoints = months => months.reduce((total, month) => total + month.spendPoints, 0)
+  const creditedMonths = new Set(report.rows.filter(row => row.kind === 'card' && row.date >= report.start && row.date <= end)
+    .map(row => row.date.slice(0, 7)))
+  const monthlyPointsBefore = new Map(beforeMonths.map(month => [month.close, month.spendPoints]))
+  const uncredited = withoutPlaidOutside.filter(month => !creditedMonths.has(month.close.slice(0, 7)))
+    .reduce((total, month) => total + month.spendPoints - (monthlyPointsBefore.get(month.close) || 0), 0)
+  return {
+    plaidAfterStatement: sumSpendPoints(throughMonths) - sumSpendPoints(withoutPlaidOutside),
+    statementCutoff: cutoffs.size === 1 ? [...cutoffs][0] : null,
+    uncredited,
+  }
+}
+
+export function compareStatusTotals(report, activities, year, today = getToday(), periods = []) {
   const end = report.end < today ? report.end : today
   if (end < report.start) return null
 
   const yearActivities = activities.filter(activity => activity.year === year)
-  const trackerOn = date => getStatusBreakdown(yearActivities, getCardMonths(activities, year, date), date)
   const beforeStart = new Date(Date.parse(report.start) - 86400000).toISOString().slice(0, 10)
-  const before = trackerOn(beforeStart)
-  const through = trackerOn(end)
-  const current = trackerOn(today)
+  const beforeMonths = getCardMonths(activities, year, beforeStart)
+  const throughMonths = getCardMonths(activities, year, end)
+  const before = getStatusBreakdown(yearActivities, beforeMonths, beforeStart)
+  const through = getStatusBreakdown(yearActivities, throughMonths, end)
+  const current = getStatusBreakdown(yearActivities, end === today ? throughMonths : getCardMonths(activities, year, today), today)
   const alaska = { flights: 0, card: 0, misc: 0 }
   for (const row of report.rows) {
     if (row.date < report.start || row.date > end) continue
@@ -96,7 +131,7 @@ export function compareStatusTotals(report, activities, year, today = getToday()
   })
   const totals = Object.fromEntries(['alaska', 'tracker', 'difference', 'before', 'after', 'current']
     .map(field => [field, groups.reduce((sum, group) => sum + group[field], 0)]))
-  return { end, groups, totals }
+  return { end, groups, totals, cardEstimate: explainCardEstimate(report, activities, periods, year, end, beforeMonths, throughMonths) }
 }
 
 export function cardSpendReviewItems(activities, date, today = getToday()) {

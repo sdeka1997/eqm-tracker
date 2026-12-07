@@ -18,7 +18,7 @@ function PointComparison({ alaska, tracker }) {
 const pointGroups = { flights: 'Flights', card: 'Card spend and bonuses', misc: 'Miscellaneous' }
 
 function StatusTotals({ report, comparison }) {
-  const { end, groups, totals } = comparison
+  const { end, groups, totals, cardEstimate } = comparison
   return (
     <section className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm" aria-label="Compare status point totals">
       <h3 className="font-semibold text-slate-800">Status point totals</h3>
@@ -38,6 +38,25 @@ function StatusTotals({ report, comparison }) {
           ))}
         </tbody>
       </table>
+      {(cardEstimate.plaidAfterStatement !== 0 || cardEstimate.uncredited !== 0) && (
+        <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
+          <p className="font-medium text-slate-800">Included in the tracker estimate above</p>
+          <dl className="space-y-1">
+            {cardEstimate.plaidAfterStatement !== 0 && (
+              <div className="flex justify-between gap-3">
+                <dt>Plaid spend after {cardEstimate.statementCutoff || 'each card’s last saved statement'}</dt>
+                <dd className="shrink-0 tabular-nums">{cardEstimate.plaidAfterStatement.toLocaleString()} SP</dd>
+              </div>
+            )}
+            {cardEstimate.uncredited !== 0 && (
+              <div className="flex justify-between gap-3">
+                <dt>{cardEstimate.plaidAfterStatement !== 0 ? 'Other spend' : 'Spend'} in months with no Alaska spend credit in this CSV</dt>
+                <dd className="shrink-0 tabular-nums">{cardEstimate.uncredited.toLocaleString()} SP</dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      )}
       {totals.before !== 0 && (
         <p className="text-xs text-slate-600">Tracker before the CSV period · {totals.before.toLocaleString()} SP</p>
       )}
@@ -82,7 +101,7 @@ function OtherFlightPicker({ row, flights, value, disabled, onChange }) {
   )
 }
 
-export default function AlaskaReconciliation({ activities, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements }) {
+export default function AlaskaReconciliation({ activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(null)
@@ -120,7 +139,7 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
     rows: report.rows.filter(row => row.date.startsWith(`${year}-`)),
   } : null
   const comparison = scopedReport ? compareAlaskaActivity(scopedReport, activities) : null
-  const statusTotals = scopedReport ? compareStatusTotals(scopedReport, activities, year) : null
+  const statusTotals = scopedReport ? compareStatusTotals(scopedReport, activities, year, undefined, statementPeriods) : null
 
   const available = comparison?.manualFlightOptions || []
   const actionRows = (comparison?.rows || []).filter(row => row.change || row.canChooseFlight && available.length)
@@ -246,7 +265,8 @@ export default function AlaskaReconciliation({ activities, year, demo, backup, o
                   <li key={row.id} className="p-3">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <span className="text-sm font-medium text-slate-800">{row.date}</span>
-                      <span className={`text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-amber-700'}`}>{row.result}</span>
+                      <span className={`text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700'
+                        : row.result === 'No Alaska credit in CSV' ? 'text-slate-600' : 'text-amber-700'}`}>{row.result}</span>
                     </div>
                     <PointComparison alaska={row.points} tracker={row.trackerPoints} />
                     {(row.cardMonth || row.result !== 'Match') && (

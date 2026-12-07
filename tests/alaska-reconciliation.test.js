@@ -61,3 +61,50 @@ test('totals compare the CSV dates and account for points before and after the e
   assert.deepEqual(groups[1], { group: 'card', alaska: 10006, tracker: 10006, difference: 0, before: 10, after: 0, current: 10016 })
   assert.deepEqual(totals, { alaska: 11446, tracker: 11546, difference: 100, before: 10, after: 4172, current: 15728 })
 })
+
+test('the report distinguishes Plaid spend after a statement from other spend without a CSV credit', () => {
+  const report = {
+    start: '2026-01-01',
+    end: '2026-12-04',
+    rows: [{ kind: 'card', date: '2026-10-31', points: 404 }],
+  }
+  const activities = [
+    { date: '2026-10-25', amount: 808.50, source: 'bank_statement' },
+    { date: '2026-11-26', amount: 2161.50, source: 'bank_statement' },
+    { date: '2026-11-28', amount: 708.44, source: 'plaid' },
+    { date: '2026-12-02', amount: 108, source: 'plaid' },
+    { date: '2026-12-03', amount: 100, source: 'plaid', excludedFromCardPoints: true },
+    { date: '2026-12-05', amount: 3202, source: 'plaid' },
+  ].map(activity => ({ type: 'card_spend', year: 2026, cardLast4: '3182', ...activity }))
+  const periods = [
+    { accountLast4: '3182', end: '2026-11-26' },
+    { accountLast4: '3182', end: '2026-10-26' },
+  ]
+
+  const { totals, cardEstimate } = compareStatusTotals(report, activities, 2026, '2026-12-07', periods)
+  assert.equal(totals.difference, 1489)
+  assert.equal(totals.after, 1601)
+  assert.deepEqual(cardEstimate, { plaidAfterStatement: 408, statementCutoff: '2026-11-26', uncredited: 1081 })
+})
+
+test('Plaid attribution uses the cutoff for its own card and accounts for carry and refunds', () => {
+  const report = { start: '2026-11-26', end: '2026-12-04', rows: [] }
+  const activities = [
+    { date: '2026-11-24', amount: 8.50, source: 'bank_statement', cardLast4: '3182' },
+    { date: '2026-11-29', amount: 1, source: 'plaid', cardLast4: '3182' },
+    { date: '2026-11-30', amount: -1, source: 'plaid', cardLast4: '6410' },
+    { date: '2026-11-30', amount: 3, source: 'plaid', cardLast4: '6410', statementMatchKey: 'verified' },
+    { date: '2026-12-01', amount: 1.50, source: 'plaid', cardLast4: '3182' },
+    { date: '2026-12-02', amount: 2, source: 'plaid', cardLast4: '6410' },
+    { date: '2026-12-03', amount: 1, source: 'plaid', cardLast4: '9000' },
+  ].map(activity => ({ type: 'card_spend', year: 2026, ...activity }))
+  const periods = [
+    { accountLast4: '3182', end: '2026-11-26' },
+    { accountLast4: '6410', end: '2026-12-01' },
+  ]
+
+  const { totals, cardEstimate } = compareStatusTotals(report, activities, 2026, '2026-12-07', periods)
+  assert.equal(totals.before, 4)
+  assert.equal(totals.difference, 4)
+  assert.deepEqual(cardEstimate, { plaidAfterStatement: 3, statementCutoff: null, uncredited: 1 })
+})

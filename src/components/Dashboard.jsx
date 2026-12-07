@@ -20,7 +20,7 @@ import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
 import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
-import { unassignedBankImports } from '../utils/statementCoverage'
+import { statementPeriodType, unassignedBankImports } from '../utils/statementCoverage'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
@@ -57,6 +57,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments,
     correctCardPostingDate } = useActivities(user.uid, year)
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
+  const statementPeriods = useMemo(() => records.filter(record => record.type === statementPeriodType), [records])
 
   const { pending, addPending, dismissPending } = usePending(user.uid)
 
@@ -597,7 +598,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               )}
               {(modal === 'reconciliation' || returnToAlaska) && (
                 <div hidden={modal !== 'reconciliation'}>
-                  <AlaskaReconciliation activities={allActivities} year={year} demo={demo} backup={demo ? null : alaskaBackup}
+                  <AlaskaReconciliation activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
                     onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                     onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')}
                     onCorrectDate={correctCardPostingDate}
