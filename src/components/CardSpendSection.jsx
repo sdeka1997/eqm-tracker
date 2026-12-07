@@ -125,13 +125,14 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
   const [expanded, setExpanded] = useState(null)
   const [editingActivity, setEditingActivity] = useState(null)
 
-  const { requestDelete, undo, queue: undoQueue, pendingIds } = useUndoDelete(onDelete)
+  const cardItems = months.flatMap(month => month.items)
+  const { requestDelete, undo, queue: undoQueue, pendingIds, deleteError } = useUndoDelete(onDelete, cardItems)
   const deleteItem = a => requestDelete(a.id, a.type === 'anniversary_bonus' ? 'Anniversary bonus' : a.notes || 'Card spend')
 
   const [editingProjection, setEditingProjection] = useState(null)
   const today = getToday()
   const visibleMonths = pendingIds.size ? getCardMonths(
-    months.flatMap(month => month.items).filter(item => !pendingIds.has(item.id)), year, today,
+    cardItems.filter(item => !pendingIds.has(item.id)), year, today,
   ) : months
   const hasCardItems = visibleMonths.length > 0
 
@@ -169,7 +170,7 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
           </div>
         </div>
 
-        <UndoToasts queue={undoQueue} onUndo={undo} />
+        <UndoToasts queue={undoQueue} onUndo={undo} error={deleteError} />
 
         {!hasCardItems ? (
           <div className="text-center py-8 space-y-3">
