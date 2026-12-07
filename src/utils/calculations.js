@@ -1,3 +1,5 @@
+import { isStatementBacked } from './statementCoverage.js'
+
 const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 
 export const isFlight = (a) => a.type === 'flight'
@@ -185,11 +187,13 @@ export function getCardMonths(activities, year, today = getToday()) {
     months.get(close).items.push(activity)
   }
 
+  let statementCarry = 0
   let postedCarry = 0
   let projectedCarry = 0
   // Start at zero in January. Keep cents so fractional points and refunds
   // carry exactly, including a negative balance that earns no points.
   return [...months.values()].sort((a, b) => a.close.localeCompare(b.close)).map(month => {
+    let statement = 0
     let posted = 0
     let projected = 0
     let earnedBonus = 0
@@ -197,8 +201,12 @@ export function getCardMonths(activities, year, today = getToday()) {
     for (const item of month.items) {
       const cents = Math.round((item.amount || 0) * 100)
       if (item.type === 'card_spend' && !item.excludedFromCardPoints) {
-        if ((item.date || '') <= today) posted += cents
-        else projected += cents
+        if ((item.date || '') <= today) {
+          posted += cents
+          if (isStatementBacked(item)) statement += cents
+        } else {
+          projected += cents
+        }
       }
       if (item.type === 'card_projection' && item.date > today) projected += cents
       if (item.type === 'anniversary_bonus') {
@@ -206,8 +214,10 @@ export function getCardMonths(activities, year, today = getToday()) {
         else plannedBonus += item.statusPoints || 0
       }
     }
+    const statementResult = awardCardPoints(statement + statementCarry)
     const postedResult = awardCardPoints(posted + postedCarry)
     const projectedResult = awardCardPoints(posted + projected + projectedCarry)
+    statementCarry = statementResult.remainder
     postedCarry = postedResult.remainder
     projectedCarry = projectedResult.remainder
     const earned = earnedBonus + postedResult.points
@@ -220,6 +230,7 @@ export function getCardMonths(activities, year, today = getToday()) {
       carry: postedCarry / 100,
       points,
       earned,
+      live: postedResult.points - statementResult.points,
       planned: points - earned,
     }
   }).reverse()
@@ -228,7 +239,7 @@ export function getCardMonths(activities, year, today = getToday()) {
 export function getStatusBreakdown(activities, months, today = getToday()) {
   const totals = {
     flights: { earned: 0, planned: 0 },
-    card: { earned: 0, planned: 0 },
+    card: { earned: 0, live: 0, planned: 0 },
     misc: { earned: 0, planned: 0 },
   }
   for (const a of activities) {
@@ -236,8 +247,9 @@ export function getStatusBreakdown(activities, months, today = getToday()) {
     const group = isFlight(a) ? totals.flights : totals.misc
     group[(a.date || '') <= today ? 'earned' : 'planned'] += a.statusPoints || 0
   }
-  for (const { earned, planned } of months) {
+  for (const { earned, live, planned } of months) {
     totals.card.earned += earned
+    totals.card.live += live
     totals.card.planned += planned
   }
   return totals

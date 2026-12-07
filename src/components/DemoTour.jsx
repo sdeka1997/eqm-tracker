@@ -19,9 +19,9 @@ const STEPS = [
   {
     targets: () => [tour('points')],
     title: 'Your status at a glance',
-    body: ({ earnedPoints }) => {
+    body: ({ earnedPoints, livePoints }) => {
       const next = getNextTier(earnedPoints)
-      return `Your current estimate is ${earnedPoints.toLocaleString()} status points this year. The solid bar includes activity through today. The striped part shows planned points from flights, card spend, and other activity.${next ? ` ${next.name} unlocks at ${next.points.toLocaleString()}.` : ''}`
+      return `Your live estimate is ${livePoints.toLocaleString()} status points this year. Click the headline to switch between statement-backed and live points. The stripes add planned points.${next ? ` ${next.name} unlocks at ${next.points.toLocaleString()}.` : ''}`
     },
   },
   {

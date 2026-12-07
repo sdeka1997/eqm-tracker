@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getCardMonths } from '../src/utils/calculations.js'
+import { getCardMonths, getStatusBreakdown } from '../src/utils/calculations.js'
 import { activeStatementLedger, confirmedCardFields, coveredPlaidDate, knownAssignmentCards, planStatementImport, statementReviewKey,
   unassignedBankImports } from '../src/utils/statementCoverage.js'
 
@@ -33,10 +33,28 @@ test('statement charges take over one card and date interval and can be undone w
   assert.deepEqual(active.filter(item => !item.statementPeriodId).map(item => item.id), ['after', 'other', 'manual', 'bonus'])
   assert.equal(active.filter(item => item.statementPeriodId).length, 1)
   assert.equal(getCardMonths(active, 2026)[0].earned, 10020)
+  assert.equal(getCardMonths(active, 2026)[0].live, 15)
   assert.equal(coveredPlaidDate(estimate, periods), true)
   assert.equal(coveredPlaidDate(outside, periods), false)
   assert.equal(coveredPlaidDate(other, periods), false)
   assert.deepEqual(activeStatementLedger(records), records)
+})
+
+test('statement-backed, live, and planned points use carry and keep posted bonuses in the baseline', () => {
+  const activities = [
+    { type: 'card_spend', date: '2026-03-21', amount: 7.75, source: 'bank_statement' },
+    { type: 'card_spend', date: '2026-03-28', amount: -0.60, source: 'plaid' },
+    { type: 'anniversary_bonus', date: '2026-03-31', statusPoints: 50 },
+    { type: 'card_spend', date: '2026-04-01', amount: 0.50, statementMatchKey: 'older-statement-match' },
+    { type: 'card_spend', date: '2026-04-02', amount: 20, source: 'bank_statement', excludedFromCardPoints: true },
+    { type: 'card_projection', date: '2026-04-03', amount: 1 },
+  ]
+  const months = getCardMonths(activities, 2026, '2026-04-02')
+  assert.deepEqual(months.map(({ earned, live, planned }) => ({ backed: earned - live, live, planned })), [
+    { backed: 1, live: -1, planned: 1 },
+    { backed: 53, live: 0, planned: 0 },
+  ])
+  assert.deepEqual(getStatusBreakdown(activities, months, '2026-04-02').card, { earned: 53, live: -1, planned: 1 })
 })
 
 test('legacy bank entries with uncertain card ownership require confirmation', () => {

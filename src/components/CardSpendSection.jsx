@@ -6,6 +6,8 @@ import { useEscapeClose } from '../hooks/useEscapeClose'
 import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
+import StatusPointAmounts from './StatusPointAmounts'
+import { isStatementBacked } from '../utils/statementCoverage'
 
 const cardMonthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' })
 
@@ -183,7 +185,7 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
           </div>
         ) : (
         <div className="space-y-2">
-          {visibleMonths.map(({ key, close, items: monthItems, spend, points }) => {
+          {visibleMonths.map(({ key, close, items: monthItems, spend, earned, live, planned }) => {
             const items = [...monthItems].sort((a, b) => (b.type === 'card_projection') - (a.type === 'card_projection'))
             const overdueCount = items.filter(a => a.type === 'card_projection' && isProjectionOverdue(a, today)).length
             const isOpen = expanded === key || (expanded === null && key === visibleMonths[0].key)
@@ -192,9 +194,9 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
               <div key={key} className="border border-slate-100 rounded-xl overflow-hidden">
                 <button
                   onClick={() => setExpanded(isOpen ? '' : key)}
-                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 transition-colors text-left"
+                  className="w-full flex items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50 transition-colors text-left"
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="text-sm font-semibold text-slate-800">{close ? cardMonthFormat.format(new Date(close)) : 'No date'}</span>
                     {spend > 0 && (
                       <span className="text-xs text-slate-400">
@@ -206,7 +208,7 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
                     )}
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="whitespace-nowrap text-sm font-bold text-alaska-blue">{points > 0 ? '+' : ''}{points.toLocaleString()} SP</span>
+                    <StatusPointAmounts earned={earned - live} live={live} planned={planned} className="text-sm font-bold text-alaska-blue" />
                     <span className="text-slate-300 text-xs">{isOpen ? '▲' : '▼'}</span>
                   </div>
                 </button>
@@ -226,7 +228,6 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
                           </div>
                           <div className="text-xs text-slate-400">
                             {a.date}
-                            {a.statementPeriodId && <span> · Verified statement</span>}
                             {isProjectionOverdue(a, today) && <span className="text-amber-600"> · Overdue</span>}
                             {isProjectionAwaitingMatch(a, today) && <span className="text-amber-600"> · Awaiting match</span>}
                           </div>
@@ -250,6 +251,7 @@ export default function CardSpendSection({ months, year, cardCharges, onAdd, onD
                           </div>
                           <div className="text-xs text-slate-400">
                             {a.date}
+                            {isStatementBacked(a) && <span> · Verified statement</span>}
                             {a.excludedFromCardPoints && <span> · {a.statementDuplicate ? 'Duplicate · Excluded from SP' : 'Excluded from SP'}</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to ${a.plannedAs.notes || 'projected spend'}`}>✓</span>}
                           </div>

@@ -478,8 +478,9 @@ export function useActivities(uid, year) {
   const activities = allActivities.filter(a => a.year === year)
   const cardMonths = getCardMonths(allActivities, year, today)
   const statusBreakdown = getStatusBreakdown(activities, cardMonths, today)
-  const earnedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
+  const livePoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
+  const earnedPoints = livePoints - statusBreakdown.card.live
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
-  const totalPoints = earnedPoints + plannedPoints
-  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments }
+  const totalPoints = livePoints + plannedPoints
+  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments }
 }
