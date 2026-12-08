@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch, runTransaction } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
+import { useAlaskaAudit } from '../hooks/useAlaskaAudit'
 import AppearanceToggle from './AppearanceToggle'
 import TierProgress from './TierProgress'
 import CardStatementReview from './CardStatementReview'
@@ -19,7 +20,8 @@ import CardSpendSection from './CardSpendSection'
 import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
-import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
+import { canUseCreditedMiles, getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
+import { compareAlaskaActivity } from '../utils/alaskaReconciliation'
 import { archivedPlannedPurchases, statementPeriodType, unassignedBankImports } from '../utils/statementCoverage'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
@@ -57,6 +59,15 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     livePoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
     applyCorrections, restoreCorrections, saveStatementImport, removeStatementImport, saveCardAssignments, undoCardAssignments,
     correctCardPostingDate, unlinkArchivedCardProjection } = useActivities(user.uid, year)
+  const needsEarlierCredits = activities.some(activity => isFlight(activity) && !isManualFlight(activity)
+    && !activity.alaskaFlightKey && activity.statusPoints !== activity.distanceMiles && canUseCreditedMiles(activity, earningMethod))
+  const alaskaAudit = useAlaskaAudit(user.uid, year, needsEarlierCredits || modal === 'reconciliation' || statementImportSource === 'reconciliation')
+  const creditedFlightIds = useMemo(() => {
+    if (!needsEarlierCredits || !alaskaAudit.report) return new Set()
+    return new Set(compareAlaskaActivity(alaskaAudit.report, allActivities).rows
+      .filter(row => row.trackerFlightId && row.result === 'Match' && row.status.toLowerCase() === 'credited')
+      .map(row => row.trackerFlightId))
+  }, [needsEarlierCredits, alaskaAudit.report, allActivities])
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
   const statementPeriods = useMemo(() => records.filter(record => record.type === statementPeriodType), [records])
   const archivedPurchases = useMemo(() => archivedPlannedPurchases(records)
@@ -511,6 +522,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 <ActivityLog
                   activities={activities}
                   earningMethod={earningMethod}
+                  creditedFlightIds={creditedFlightIds}
                   onAdd={addActivity}
                   onDelete={removeActivity}
                   onUpdate={updateActivity}
@@ -597,7 +609,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             <div className="p-5">
               {(modal === 'reconciliation' || statementImportSource === 'reconciliation') && (
                 <div hidden={modal !== 'reconciliation'}>
-                  <AlaskaReconciliation uid={user.uid} activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
+                  <AlaskaReconciliation audit={alaskaAudit} activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
                     onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                     onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')}
                     onCorrectDate={correctCardPostingDate}

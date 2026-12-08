@@ -3,7 +3,6 @@ import FileUpload from './FileUpload'
 import ReviewCardSpend from './ReviewCardSpend'
 import { Children, useState } from 'react'
 import { compareAlaskaActivity, compareStatusTotals } from '../utils/alaskaReconciliation'
-import { useAlaskaAudit } from '../hooks/useAlaskaAudit'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -295,8 +294,8 @@ function SavedCSVs({ files, error, onRetry, removal, busy, reading, onChoose, on
   )
 }
 
-export default function AlaskaReconciliation({ uid, activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements, onClose }) {
-  const { report, files, historyError, error: loadError, loading, retry, importExport, removeExport, resolveOverlap } = useAlaskaAudit(uid, year)
+export default function AlaskaReconciliation({ audit, activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements, onClose }) {
+  const { report, files, historyError, error: loadError, loading, retry, importExport, removeExport, resolveOverlap } = audit
   const [error, setError] = useState('')
   const [reading, setReading] = useState(null)
   const [selected, setSelected] = useState({})

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { calculateFlightPoints, countsTowardStatus, FARE_OPTIONS, formatMonth, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, isProjectionAwaitingMatch, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
+import { calculateFlightPoints, canUseCreditedMiles, countsTowardStatus, FARE_OPTIONS, formatMonth, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, isProjectionAwaitingMatch, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
 import MatchPicker, { dayGapLabel, FlagNote } from './MatchPicker'
 import FlightFields from './FlightFields'
 import Modal from './Modal'
@@ -8,7 +8,11 @@ import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
 
-function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onSave, onMarkFlown, onDelete, onClose }) {
+function displayMiles(flight, earningMethod, alaskaCredited) {
+  return alaskaCredited && canUseCreditedMiles(flight, earningMethod) ? flight.statusPoints : flight.distanceMiles
+}
+
+function FlightEditModal({ flight, earningMethod, alaskaCredited, editableDate, renderExtra, onSave, onMarkFlown, onDelete, onClose }) {
   useEscapeClose(onClose)
   const [distanceMiles, setDistanceMiles] = useState(flight.distanceMiles || 0)
   const [bookingType, setBookingType] = useState(flight.bookingType || '')
@@ -22,7 +26,14 @@ function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onS
 
   const fareOpts = FARE_OPTIONS[bookingType] || []
   const selectedFare = fareOpts.find(o => o.value === fareOption) || fareOpts[0]
-  const livePoints = flight.alaskaFlightKey ? flight.statusPoints ?? 0 : calculateFlightPoints({ earningMethod, distanceMiles, bookingType, fareOption })
+  const updatePoints = !alaskaCredited && (flight.statusPoints == null
+    || distanceMiles !== (flight.distanceMiles || 0)
+    || bookingType !== (flight.bookingType || '')
+    || fareOption !== (flight.fareOption || ''))
+  const livePoints = updatePoints
+    ? calculateFlightPoints({ earningMethod, distanceMiles, ticketPrice: flight.ticketPrice, bookingType, fareOption })
+    : flight.statusPoints ?? 0
+  const miles = displayMiles({ ...flight, distanceMiles, bookingType, fareOption }, earningMethod, alaskaCredited)
 
   function flightUpdates() {
     return {
@@ -31,7 +42,7 @@ function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onS
       fareOption,
       fareLabel: selectedFare?.label || '',
       multiplier: selectedFare?.multiplier ?? 1,
-      statusPoints: livePoints,
+      ...(updatePoints && { statusPoints: livePoints }),
       confirmationNumber: pnr || null,
       flightNumber: flightNumber.toUpperCase().trim() || null,
       ...(editableDate && date ? { date } : {}),
@@ -75,7 +86,7 @@ function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onS
                   {flightNumber || 'add flight #'}
                 </span>
               )}
-              {distanceMiles > 0 && ` · ${distanceMiles.toLocaleString()} mi`}
+              {miles > 0 && ` · ${miles.toLocaleString()} mi`}
             </p>
           </div>
           <div className="text-right">
@@ -118,7 +129,7 @@ function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onS
   )
 }
 
-export default function ActivityLog({ activities, earningMethod, onAdd, onDelete, onUpdate, onCancellationResolved }) {
+export default function ActivityLog({ activities, earningMethod, creditedFlightIds, onAdd, onDelete, onUpdate, onCancellationResolved }) {
   const currentMonth = new Date().toISOString().slice(0, 7)
   const [expanded, setExpanded] = useState(() => new Set(['__default__']))
   const [editing, setEditing] = useState(null)
@@ -144,6 +155,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
   const months = Object.keys(byMonth).sort((a, b) => b.localeCompare(a))
 
   const editingFlight = flights.find(f => f.id === editing)
+  const isAlaskaCredited = flight => Boolean(flight.alaskaFlightKey || creditedFlightIds?.has(flight.id))
 
   // Same projection system as card spend: a manual flight's edit screen lets you
   // pick the synced flight it became. Matching removes the manual flight and
@@ -207,6 +219,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
           key={editingFlight.id}
           flight={editingFlight}
           earningMethod={earningMethod}
+          alaskaCredited={isAlaskaCredited(editingFlight)}
           editableDate={isManualFlight(editingFlight)}
           renderExtra={isManualFlight(editingFlight)
             ? ({ date }) => renderMatchSection(editingFlight, { date })
@@ -279,6 +292,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
                     const isManual = isManualFlight(a)
                     const isOverdue = isManualFlightOverdue(a)
                     const isCounted = countsTowardStatus(a)
+                    const miles = displayMiles(a, earningMethod, isAlaskaCredited(a))
                     const toggleCounting = () => onUpdate(a.id, { countsTowardStatus: !isCounted })
 
                     return (
@@ -319,7 +333,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
                           </div>
                           <div className="text-xs text-slate-400">
                             {a.date}
-                            {a.distanceMiles ? ` · ${a.distanceMiles.toLocaleString()} mi` : ''}
+                            {miles > 0 && ` · ${miles.toLocaleString()} mi`}
                             {a.manuallyFlown && <span> · Marked as flown</span>}
                             {isOverdue && <span className="ml-1.5 font-medium text-amber-600">· Overdue</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to your manual ${a.plannedAs.origin} → ${a.plannedAs.destination} (${a.plannedAs.date})`}>✓</span>}

@@ -16,7 +16,7 @@ function readAuditFile(snapshot) {
   return { ...file, id: snapshot.id, uploadedAt: file.uploadedAt?.toMillis() }
 }
 
-export function useAlaskaAudit(uid, year) {
+export function useAlaskaAudit(uid, year, enabled = true) {
   const [snapshot, setSnapshot] = useState(null)
   const [history, setHistory] = useState(null)
   const [loadAttempt, setLoadAttempt] = useState(null)
@@ -25,6 +25,7 @@ export function useAlaskaAudit(uid, year) {
   const committed = loadAttempt?.year === year ? loadAttempt : null
 
   useEffect(() => {
+    if (!enabled) return
     if (demo) {
       return subscribeDemo(state => {
         setSnapshot({
@@ -67,7 +68,7 @@ export function useAlaskaAudit(uid, year) {
       () => { clearTimeout(historyTimer); failHistory() },
     )
     return () => { clearTimeout(timer); clearTimeout(historyTimer); unsubscribe(); unsubscribeFiles() }
-  }, [uid, demo, year, loadAttempt, committed])
+  }, [uid, demo, year, loadAttempt, committed, enabled])
 
   async function importExport(contents, fileName, earlierFileId) {
     const report = parseAlaskaActivity(contents)

@@ -139,6 +139,12 @@ export const FARE_OPTIONS = {
 
 export const SP_MINIMUM = 500
 
+export function canUseCreditedMiles(flight, earningMethod) {
+  const fare = FARE_OPTIONS[flight.bookingType]?.find(option => option.value === flight.fareOption)
+  return earningMethod === 'distance' && flight.statusPoints > SP_MINIMUM
+    && (flight.bookingType === 'award' || fare?.multiplier === 1)
+}
+
 export function isAwardBooking(bookingType) {
   return bookingType === 'award' || bookingType === 'partner_award'
 }

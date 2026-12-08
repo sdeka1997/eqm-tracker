@@ -291,7 +291,7 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     if (positiveCredit) {
       if (flight && trackerPoints !== row.points) change = {
         activity: flight,
-        data: { statusPoints: row.points, ...(flight.manuallyFlown ? { alaskaFlightKey: row.key } : {}) },
+        data: { statusPoints: row.points, alaskaFlightKey: row.key },
       }
       if (suggestedFlight) change = { activity: suggestedFlight, data: { statusPoints: row.points, alaskaFlightKey: row.key } }
       if (existingMisc && trackerPoints !== row.points && miscCounts.get(key) === 1) {
@@ -301,7 +301,8 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
         change = { data: { type: 'misc', date: row.date, description: row.label, statusPoints: row.points, alaskaActivityKey: key } }
       }
     }
-    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, suggestedFlight, canChooseFlight, possibleDuplicate }
+    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, trackerFlightId: flight?.id,
+      suggestedFlight, canChooseFlight, possibleDuplicate }
   }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review')
   const cardRows = rows.filter(row => row.kind === 'card')
   for (const month of cardMonths) {
