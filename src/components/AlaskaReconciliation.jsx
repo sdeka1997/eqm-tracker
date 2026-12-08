@@ -270,7 +270,7 @@ function SavedCSVs({ files, error, onRetry, removal, busy, reading, onChoose, on
                     )}
                   </div>
                   {file.removable && (
-                    <button type="button" disabled={busy || Boolean(removal)} onClick={() => onChoose(file)}
+                    <button type="button" disabled={busy || Boolean(removal) || file.uploadedAt == null} onClick={() => onChoose(file)}
                       aria-label={`Remove ${file.fileName}`} title="Remove CSV"
                       className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-lg text-slate-500 hover:bg-slate-50 hover:text-red-600 disabled:opacity-40">×</button>
                   )}
@@ -318,13 +318,14 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
         return
       }
       if (duplicate) {
-        setNotice('This CSV is already saved.')
+        setNotice(years.includes(year) ? 'This CSV is already saved.' : `This CSV is already saved. Select ${reviewList.format(years.map(String))} on the dashboard to see its audit.`)
         return
       }
       setSelected({})
       setManualChoices({})
       const counts = [added ? `${added} added` : '', updated ? `${updated} updated` : ''].filter(Boolean).join(' · ')
-      setNotice(`CSV saved to ${reviewList.format(years.map(String))}${counts ? ` · ${counts}` : ''}.`)
+      const savedYears = reviewList.format(years.map(String))
+      setNotice(`CSV saved to ${savedYears}${counts ? ` · ${counts}` : ''}.${years.includes(year) ? '' : ` Select ${savedYears} on the dashboard to see its audit.`}`)
     } catch (err) {
       setError(err.message || 'The CSV could not be read.')
     } finally {
