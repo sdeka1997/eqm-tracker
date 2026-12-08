@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, documentId, onSnapshot, query, runTransaction, where } from 'firebase/firestore'
+import { collection, doc, documentId, onSnapshot, query, runTransaction, serverTimestamp, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import { demoDb, isDemoUid, subscribeDemo } from '../demo/demoStore'
 import { alaskaAuditReport, mergeAlaskaMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../utils/alaskaAudit'
+import { parseAlaskaActivity } from '../utils/alaskaReconciliation'
 
 function assertMonthSize(month) {
   if (new TextEncoder().encode(JSON.stringify(month)).byteLength > 850_000) {
@@ -12,17 +13,21 @@ function assertMonthSize(month) {
 
 export function useAlaskaAudit(uid, year) {
   const [snapshot, setSnapshot] = useState(null)
+  const [history, setHistory] = useState(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const demo = isDemoUid(uid)
   const months = demo ? null : collection(db, 'users', uid, 'alaskaAuditMonths')
 
   useEffect(() => {
     if (demo) {
-      return subscribeDemo(state => setSnapshot({
-        year, loadAttempt,
-        report: alaskaAuditReport(Object.entries(state.alaskaAuditMonths)
-          .filter(([month]) => month.startsWith(`${year}-`)).map(([, data]) => data)),
-      }))
+      return subscribeDemo(state => {
+        setSnapshot({
+          year, loadAttempt,
+          report: alaskaAuditReport(Object.entries(state.alaskaAuditMonths)
+            .filter(([month]) => month.startsWith(`${year}-`)).map(([, data]) => data)),
+        })
+        setHistory({ year, loadAttempt, files: Object.values(state.alaskaAuditFiles).filter(file => file.years.includes(year)) })
+      })
     }
     const collectionRef = collection(db, 'users', uid, 'alaskaAuditMonths')
     const fail = error => setSnapshot({ year, loadAttempt, error })
@@ -36,12 +41,35 @@ export function useAlaskaAudit(uid, year) {
       },
       error => { clearTimeout(timer); fail(error.message) },
     )
-    return () => { clearTimeout(timer); unsubscribe() }
+    const filesRef = collection(db, 'users', uid, 'alaskaAuditFiles')
+    const failHistory = () => setHistory({ year, loadAttempt, error: true })
+    const historyTimer = setTimeout(failHistory, 12000)
+    const unsubscribeFiles = onSnapshot(query(filesRef, where('years', 'array-contains', year)),
+      { includeMetadataChanges: true },
+      data => {
+        if (data.metadata.fromCache && data.empty) return
+        clearTimeout(historyTimer)
+        setHistory({
+          year, loadAttempt,
+          files: data.docs.map(record => {
+            const file = record.data({ serverTimestamps: 'estimate' })
+            return { ...file, id: record.id, uploadedAt: file.uploadedAt?.toMillis() }
+          }),
+        })
+      },
+      () => { clearTimeout(historyTimer); failHistory() },
+    )
+    return () => { clearTimeout(timer); clearTimeout(historyTimer); unsubscribe(); unsubscribeFiles() }
   }, [uid, demo, year, loadAttempt])
 
-  async function importExport(report) {
+  async function importExport(contents, fileName) {
+    const report = parseAlaskaActivity(contents)
     const parts = [...splitAlaskaExport(report)]
     if (parts.length > 480) throw new Error('Choose a CSV with a shorter date range.')
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(contents))
+    const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+    const years = [...new Set(parts.map(([month]) => Number(month.slice(0, 4))))]
+    const file = { fileName, start: report.start, end: report.end, years }
     const merge = saved => {
       const next = parts.map(([month, incoming], index) => {
         const result = mergeAlaskaMonth(month, saved[index], incoming)
@@ -51,25 +79,33 @@ export function useAlaskaAudit(uid, year) {
       const summary = next.reduce((counts, { added, updated }) => ({
         added: counts.added + added, updated: counts.updated + updated,
       }), { added: 0, updated: 0 })
-      return { next, ...summary, years: [...new Set(parts.map(([month]) => Number(month.slice(0, 4))))] }
+      return { next, ...summary }
     }
     if (demo) {
-      let result
-      demoDb.updateAlaskaAudit(saved => {
-        result = merge(parts.map(([month]) => saved[month]))
-        return { ...saved, ...Object.fromEntries(parts.map(([month], index) => [month, result.next[index].data])) }
+      let result = { duplicate: true, years }
+      demoDb.updateAlaskaAudit((saved, files) => {
+        if (files[id]) return {}
+        const { next, added, updated } = merge(parts.map(([month]) => saved[month]))
+        result = { added, updated, years }
+        return {
+          alaskaAuditMonths: { ...saved, ...Object.fromEntries(parts.map(([month], index) => [month, next[index].data])) },
+          alaskaAuditFiles: { ...files, [id]: { ...file, id, uploadedAt: Date.now() } },
+        }
       })
       return result
     }
 
     const refs = parts.map(([month]) => doc(months, month))
+    const fileRef = doc(db, 'users', uid, 'alaskaAuditFiles', id)
     return runTransaction(db, async transaction => {
+      if ((await transaction.get(fileRef)).exists()) return { duplicate: true, years }
       const saved = await Promise.all(refs.map(ref => transaction.get(ref)))
       const result = merge(saved.map(snapshot => snapshot.data()))
       result.next.forEach(({ data }, index) => {
         if (JSON.stringify(data) !== JSON.stringify(saved[index].data())) transaction.set(refs[index], data)
       })
-      return { added: result.added, updated: result.updated, years: result.years }
+      transaction.set(fileRef, { ...file, uploadedAt: serverTimestamp() })
+      return { added: result.added, updated: result.updated, years }
     })
   }
 
@@ -81,7 +117,7 @@ export function useAlaskaAudit(uid, year) {
       return data
     }
     if (demo) {
-      demoDb.updateAlaskaAudit(saved => ({ ...saved, [month]: update(saved[month]) }))
+      demoDb.updateAlaskaAudit(saved => ({ alaskaAuditMonths: { ...saved, [month]: update(saved[month]) } }))
       return
     }
     const ref = doc(months, month)
@@ -92,8 +128,10 @@ export function useAlaskaAudit(uid, year) {
   }
 
   const current = snapshot?.year === year && snapshot.loadAttempt === loadAttempt ? snapshot : null
+  const currentHistory = history?.year === year && history.loadAttempt === loadAttempt ? history : null
   return {
     report: current?.report, error: current?.error, loading: !current,
+    files: currentHistory?.files, historyError: currentHistory?.error,
     retry: () => setLoadAttempt(attempt => attempt + 1),
     importExport, resolveOverlap,
   }

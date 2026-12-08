@@ -33,6 +33,7 @@ function ensureSeeded() {
     // Empty until the simulated Gmail scan finds something.
     pending: [],
     alaskaAuditMonths: {},
+    alaskaAuditFiles: {},
   }
 }
 
@@ -59,7 +60,9 @@ function mutate(collection, fn) {
 
 export const demoDb = {
   updateAlaskaAudit(update) {
-    mutate('alaskaAuditMonths', update)
+    ensureSeeded()
+    state = { ...state, ...update(state.alaskaAuditMonths, state.alaskaAuditFiles) }
+    emit()
   },
   add(collection, data) {
     mutate(collection, docs => [...docs, { ...data, id: newId() }])

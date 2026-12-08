@@ -111,6 +111,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       await deleteCollection(`users/${user.uid}/activities`)
       await deleteCollection(`users/${user.uid}/pending`)
       await deleteCollection(`users/${user.uid}/alaskaAuditMonths`)
+      await deleteCollection(`users/${user.uid}/alaskaAuditFiles`)
       await deleteDoc(doc(db, 'users', user.uid))
       localStorage.clear()
       onSignOut()

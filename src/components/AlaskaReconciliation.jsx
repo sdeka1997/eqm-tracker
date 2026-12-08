@@ -2,7 +2,7 @@ import ImportInstructions from './ImportInstructions'
 import FileUpload from './FileUpload'
 import ReviewCardSpend from './ReviewCardSpend'
 import { Children, useState } from 'react'
-import { compareAlaskaActivity, compareStatusTotals, parseAlaskaActivity } from '../utils/alaskaReconciliation'
+import { compareAlaskaActivity, compareStatusTotals } from '../utils/alaskaReconciliation'
 import { useAlaskaAudit } from '../hooks/useAlaskaAudit'
 
 function PointComparison({ alaska, tracker }) {
@@ -19,6 +19,8 @@ function PointComparison({ alaska, tracker }) {
 
 const pointGroups = { flights: 'Flights', card: 'Card spend', bonus: 'Card bonuses', misc: 'Miscellaneous' }
 const reviewList = new Intl.ListFormat('en-US')
+const csvDates = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
+const uploadTime = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 
 function countLabel(count, singular, plural = `${singular}s`) {
   return `${count} ${count === 1 ? singular : plural}`
@@ -236,8 +238,38 @@ function OverlapReview({ report, disabled, onResolve }) {
   )
 }
 
+function SavedCSVs({ files, error, onRetry }) {
+  return (
+    <details className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-600">
+      <summary className="cursor-pointer font-medium text-slate-800">
+        Saved CSVs{files && ` · ${files.length}`}
+      </summary>
+      {error ? (
+        <p className="mt-2">Couldn’t load the upload list.{' '}
+          <button type="button" onClick={onRetry} className="font-medium text-alaska-blue hover:underline">Retry</button>
+        </p>
+      ) : files.length ? (
+        <>
+          <p className="mt-2">Dates run from the first to the last activity in each CSV.</p>
+          <ul className="mt-1 divide-y divide-slate-100">
+            {[...files].sort((a, b) => (b.uploadedAt ?? 0) - (a.uploadedAt ?? 0)).map(file => (
+              <li key={file.id} className="space-y-1 py-2">
+                <p className="break-words font-medium text-slate-800">{file.fileName}</p>
+                <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+                  <span>{csvDates.formatRange(new Date(file.start), new Date(file.end))}</span>
+                  {file.uploadedAt != null && <span>Uploaded {uploadTime.format(file.uploadedAt)}</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : <p className="mt-2">This audit has saved activity from before filenames were recorded. Re-upload a CSV to list it here.</p>}
+    </details>
+  )
+}
+
 export default function AlaskaReconciliation({ uid, activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements, onClose }) {
-  const { report, error: loadError, loading, retry, importExport, resolveOverlap } = useAlaskaAudit(uid, year)
+  const { report, files, historyError, error: loadError, loading, retry, importExport, resolveOverlap } = useAlaskaAudit(uid, year)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(null)
   const [selected, setSelected] = useState({})
@@ -251,7 +283,11 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
     setReading(true)
     try {
       if (file.size > 5 * 1024 * 1024) throw new Error('Choose an Alaska CSV smaller than 5 MB.')
-      const { added, updated, years } = await importExport(parseAlaskaActivity(await file.text()))
+      const { added, updated, years, duplicate } = await importExport(await file.text(), file.name)
+      if (duplicate) {
+        setNotice('This CSV is already saved.')
+        return
+      }
       setSelected({})
       setManualChoices({})
       const counts = [added ? `${added} added` : '', updated ? `${updated} updated` : ''].filter(Boolean).join(' · ')
@@ -379,6 +415,7 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
       </div>}
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {report && (files || historyError) && <SavedCSVs files={files} error={historyError} onRetry={retry} />}
       {comparison && (
         <div className="space-y-4">
           <div className="space-y-1 rounded-xl bg-slate-50 p-3" role="status">
