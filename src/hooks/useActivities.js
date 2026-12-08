@@ -331,7 +331,8 @@ export function useActivities(uid, year) {
         }
         const unchanged = activity.type === 'card_spend' ? sameReviewedCard(saved, activity)
           : saved && ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus',
-            'importedFrom', 'manuallyFlown', 'alaskaFlightKey'].every(field => saved[field] === activity[field])
+            'importedFrom', 'manuallyFlown', 'alaskaFlightKey', 'alaskaActivityKey', 'description']
+            .every(field => saved[field] === activity[field])
         if (!unchanged
           || (activity.type === 'card_spend' && data.excludedFromCardPoints && !data.statementMatchKey && saved.plannedAs)) {
           throw new Error('A transaction changed while you were reviewing. Reload the upload and review again.')

@@ -102,12 +102,15 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       async function deleteCollection(path) {
         const snap = await getDocs(collection(db, path))
         if (snap.empty) return
-        const batch = writeBatch(db)
-        snap.docs.forEach(d => batch.delete(d.ref))
-        await batch.commit()
+        for (let start = 0; start < snap.docs.length; start += 500) {
+          const batch = writeBatch(db)
+          snap.docs.slice(start, start + 500).forEach(d => batch.delete(d.ref))
+          await batch.commit()
+        }
       }
       await deleteCollection(`users/${user.uid}/activities`)
       await deleteCollection(`users/${user.uid}/pending`)
+      await deleteCollection(`users/${user.uid}/alaskaAuditMonths`)
       await deleteDoc(doc(db, 'users', user.uid))
       localStorage.clear()
       onSignOut()
@@ -593,7 +596,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
             <div className="p-5">
               {(modal === 'reconciliation' || statementImportSource === 'reconciliation') && (
                 <div hidden={modal !== 'reconciliation'}>
-                  <AlaskaReconciliation activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
+                  <AlaskaReconciliation uid={user.uid} activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
                     onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                     onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')}
                     onCorrectDate={correctCardPostingDate}
