@@ -1,5 +1,7 @@
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import { parseFlightyCSV } from '../utils/flightyImport'
+import FileUpload from './FileUpload'
+import ImportInstructions from './ImportInstructions'
 import Spinner from './Spinner'
 
 export default function FlightyImport({ earningMethod, onAddPending, onCancel }) {
@@ -8,28 +10,25 @@ export default function FlightyImport({ earningMethod, onAddPending, onCancel })
   const [selected, setSelected] = useState(new Set()) // indices of selected flights
   const [error, setError] = useState('')
   const [imported, setImported] = useState(0)
-  const fileRef = useRef()
+  const [reading, setReading] = useState(false)
 
-  function handleFile(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = (ev) => {
-      try {
-        const parsed = parseFlightyCSV(ev.target.result, { earningMethod })
-        if (parsed.length === 0) {
-          setError('No flights found in this CSV. Make sure it\'s a Flighty export.')
-          return
-        }
-        setFlights(parsed)
-        setSelected(new Set())
-        setState('preview')
-        setError('')
-      } catch (err) {
-        setError(`Failed to parse CSV: ${err.message}`)
+  async function handleFile([file]) {
+    setReading(true)
+    setError('')
+    try {
+      const parsed = parseFlightyCSV(await file.text(), { earningMethod })
+      if (parsed.length === 0) {
+        setError('No flights found in this CSV. Make sure it\'s a Flighty export.')
+        return
       }
+      setFlights(parsed)
+      setSelected(new Set())
+      setState('preview')
+    } catch (err) {
+      setError(`Failed to read CSV: ${err.message}`)
+    } finally {
+      setReading(false)
     }
-    reader.readAsText(file)
   }
 
   async function handleImport() {
@@ -48,22 +47,13 @@ export default function FlightyImport({ earningMethod, onAddPending, onCancel })
   if (state === 'idle') {
     return (
       <div className="space-y-4">
-        <div className="bg-slate-50 rounded-xl p-4 text-sm text-slate-600 space-y-1.5">
-          <p className="font-semibold text-slate-800">Import from Flighty</p>
+        <ImportInstructions title="Import from Flighty">
           <p>1. Open Flighty → Settings → Export Data → Export CSV</p>
           <p>2. Upload the file here</p>
           <p>3. All flights go to your <strong>review queue</strong> — nothing saves until you confirm</p>
-        </div>
-        <div
-          className="border-2 border-dashed border-slate-200 rounded-xl p-8 text-center cursor-pointer hover:border-alaska-blue hover:bg-alaska-blue/5 transition-colors"
-          onClick={() => fileRef.current?.click()}
-          onDragOver={e => e.preventDefault()}
-          onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { fileRef.current.files = e.dataTransfer.files; handleFile({ target: { files: e.dataTransfer.files } }) } }}
-        >
-          <p className="text-sm font-medium text-slate-600">Drop CSV here or click to browse</p>
-          <p className="text-xs text-slate-400 mt-1">FlightyExport-*.csv</p>
-          <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleFile} />
-        </div>
+        </ImportInstructions>
+        <FileUpload label="Choose Flighty CSV" dropLabel="Drop CSV here or click to browse" description="FlightyExport-*.csv" busyLabel="Reading flights…"
+          reading={reading} accept=".csv,text/csv" onFiles={handleFile} />
         {error && <p className="text-sm text-red-600 bg-red-50 rounded-xl px-3 py-2">{error}</p>}
         <button onClick={onCancel} className="w-full border border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-medium hover:bg-slate-50">
           Cancel

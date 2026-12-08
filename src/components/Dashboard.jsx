@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { collection, query, where, onSnapshot, doc, getDoc, setDoc, getDocs, deleteDoc, writeBatch, runTransaction } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useActivities } from '../hooks/useActivities'
+import { useAlaskaAudit } from '../hooks/useAlaskaAudit'
 import AppearanceToggle from './AppearanceToggle'
 import TierProgress from './TierProgress'
 import CardStatementReview from './CardStatementReview'
@@ -19,7 +20,8 @@ import CardSpendSection from './CardSpendSection'
 import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
-import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
+import { canUseCreditedMiles, getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
+import { compareAlaskaActivity } from '../utils/alaskaReconciliation'
 import { archivedPlannedPurchases, statementPeriodType, unassignedBankImports } from '../utils/statementCoverage'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
@@ -44,7 +46,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const [year, setYear] = useState(CURRENT_YEAR)
   const [showPlannedPoints, setShowPlannedPoints] = useState(false)
   const [modal, setModal] = useState(null)
-  const [returnToAlaska, setReturnToAlaska] = useState(false)
+  const [statementImportSource, setStatementImportSource] = useState(null)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false)
   const [deletingAccount, setDeletingAccount] = useState(false)
@@ -55,8 +57,17 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   )
   const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities,
     livePoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
-    applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments,
+    applyCorrections, restoreCorrections, saveStatementImport, removeStatementImport, saveCardAssignments, undoCardAssignments,
     correctCardPostingDate, unlinkArchivedCardProjection } = useActivities(user.uid, year)
+  const needsEarlierCredits = activities.some(activity => isFlight(activity) && !isManualFlight(activity)
+    && !activity.alaskaFlightKey && activity.statusPoints !== activity.distanceMiles && canUseCreditedMiles(activity, earningMethod))
+  const alaskaAudit = useAlaskaAudit(user.uid, year, needsEarlierCredits || modal === 'reconciliation' || statementImportSource === 'reconciliation')
+  const creditedFlightKeys = useMemo(() => {
+    if (!needsEarlierCredits || !alaskaAudit.report) return new Map()
+    return new Map(compareAlaskaActivity(alaskaAudit.report, allActivities).rows
+      .filter(row => row.trackerFlightId && row.result === 'Match' && row.status.toLowerCase() === 'credited')
+      .map(row => [row.trackerFlightId, row.key]))
+  }, [needsEarlierCredits, alaskaAudit.report, allActivities])
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
   const statementPeriods = useMemo(() => records.filter(record => record.type === statementPeriodType), [records])
   const archivedPurchases = useMemo(() => archivedPlannedPurchases(records)
@@ -102,12 +113,16 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       async function deleteCollection(path) {
         const snap = await getDocs(collection(db, path))
         if (snap.empty) return
-        const batch = writeBatch(db)
-        snap.docs.forEach(d => batch.delete(d.ref))
-        await batch.commit()
+        for (let start = 0; start < snap.docs.length; start += 500) {
+          const batch = writeBatch(db)
+          snap.docs.slice(start, start + 500).forEach(d => batch.delete(d.ref))
+          await batch.commit()
+        }
       }
       await deleteCollection(`users/${user.uid}/activities`)
       await deleteCollection(`users/${user.uid}/pending`)
+      await deleteCollection(`users/${user.uid}/alaskaAuditMonths`)
+      await deleteCollection(`users/${user.uid}/alaskaAuditFiles`)
       await deleteDoc(doc(db, 'users', user.uid))
       localStorage.clear()
       onSignOut()
@@ -122,7 +137,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     return onSnapshot(doc(db, 'users', user.uid), snap => {
       setPlaidConnected(!!snap.data()?.plaid?.accessToken)
       setStatementBackup(snap.data()?.cardStatementBackup ?? null)
-      setStatementImportBackup(snap.data()?.statementImportBackup ?? null)
       setCardAssignmentBackup(snap.data()?.cardAssignmentBackup ?? null)
       setAlaskaBackup(snap.data()?.alaskaActivityBackup ?? null)
     })
@@ -131,7 +145,6 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   // Watch Plaid connection state
   const [plaidConnected, setPlaidConnected] = useState(false)
   const [statementBackup, setStatementBackup] = useState(undefined)
-  const [statementImportBackup, setStatementImportBackup] = useState(undefined)
   const [cardAssignmentBackup, setCardAssignmentBackup] = useState(undefined)
   const [alaskaBackup, setAlaskaBackup] = useState(undefined)
 
@@ -214,7 +227,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const currentTier = getCurrentTier(displayedPoints)
 
   useEffect(() => {
-    if (!['reconciliation', 'card-review', 'statement-fix', 'card-csv-review'].includes(modal)) setReturnToAlaska(false)
+    if (!['card-review', 'statement-fix', 'card-csv-review'].includes(modal)) setStatementImportSource(null)
     if (!modal) return
     const handler = (e) => { if (e.key === 'Escape') setModal(null) }
     window.addEventListener('keydown', handler)
@@ -242,13 +255,15 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
           || Object.entries(replacement).some(([field, expected]) => field !== 'id' && (saved[field] ?? null) !== expected)) {
           throw new Error('The saved flight changed. Review the itinerary again before replacing it.')
         }
-        transaction.update(target, data)
+        transaction.update(target, {
+          ...data, ...(saved.statusPointsSource === 'manual' && { statusPoints: saved.statusPoints }),
+        })
         transaction.delete(pendingRef)
       })
     } else if (manual) {
       await updateActivity(manual.id, {
         ...data,
-        ...(manual.alaskaFlightKey ? { statusPoints: manual.statusPoints } : {}),
+        ...(manual.alaskaFlightKey || manual.statusPointsSource === 'manual' ? { statusPoints: manual.statusPoints } : {}),
         plannedAs: projectionSnapshot(manual),
         manuallyFlown: false,
       })
@@ -306,10 +321,10 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   </div>
                   <button
                     type="button"
-                    onClick={() => { setShowProfileMenu(false); setModal('reconcile') }}
+                    onClick={() => { setShowProfileMenu(false); setModal('reconciliation') }}
                     className="w-full text-left px-3 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors"
                   >
-                    Reconcile activity
+                    Audit
                   </button>
                   {!demo && unassignedImports.length > 0 && (
                     <button type="button" onClick={() => { setShowProfileMenu(false); setModal('fix-data') }}
@@ -509,6 +524,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 <ActivityLog
                   activities={activities}
                   earningMethod={earningMethod}
+                  creditedFlightKeys={creditedFlightKeys}
                   onAdd={addActivity}
                   onDelete={removeActivity}
                   onUpdate={updateActivity}
@@ -542,7 +558,8 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               archivedPurchases={archivedPurchases} onUnlinkArchived={unlinkArchivedCardProjection}
               onAdd={addActivity} onDelete={removeActivity} onUpdate={updateActivity} onCorrectDate={correctCardPostingDate}
               onStatementProjection={updateStatementProjection} onAddManual={() => setModal('card')}
-              onSync={() => setModal('plaid')} cardConnected={plaidConnected} />
+              onSync={() => setModal('plaid')} onImportStatements={demo ? undefined : () => setModal('card-review')}
+              cardConnected={plaidConnected} />
             </div>
             <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
@@ -564,13 +581,14 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
       {/* Modal */}
       {modal && modal !== 'setup' && (
         <div data-modal className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" onClick={() => setModal(null)}>
-          <div className={`bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
+          <div className={`dashboard-dialog bg-white rounded-2xl shadow-2xl w-full max-h-[90vh] overflow-y-auto ${['card-csv-review', 'fix-data', 'statement-fix'].includes(modal) ? 'max-w-2xl' : 'max-w-md'}`} onClick={e => e.stopPropagation()}>
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-slate-100 bg-white px-5 py-3">
-              {['reconciliation', 'card-review', 'card-csv-review', 'fix-data', 'statement-fix'].includes(modal) && (
+              {(['card-csv-review', 'fix-data', 'statement-fix'].includes(modal)
+                || (modal === 'card-review' && statementImportSource)) && (
                 <button type="button" aria-label="Back" onClick={() => {
                   if (modal === 'fix-data') { setModal(null); setShowProfileMenu(true) }
-                  else if (modal === 'card-review' && returnToAlaska) { setModal('reconciliation'); setReturnToAlaska(false) }
-                  else setModal(['card-csv-review', 'statement-fix'].includes(modal) ? 'card-review' : 'reconcile')
+                  else if (modal === 'card-review') setModal(statementImportSource)
+                  else setModal('card-review')
                 }}
                   className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xl text-slate-600 hover:bg-slate-50">
                   <span aria-hidden="true">←</span>
@@ -579,12 +597,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               <h2 className="flex-1 font-semibold text-slate-800">
                 {modal === 'flight'     && '✈️ Add Flight'}
                 {modal === 'card'       && '💳 Card Spend'}
-                {modal === 'plaid'      && '💳 Sync Atmos Card'}
+                {modal === 'plaid'      && '💳 Sync from Plaid'}
                 {modal === 'calendar'   && '📧 Sync from Gmail'}
                 {modal === 'flighty'    && '✈️ Import Flighty CSV'}
-                {modal === 'reconcile' && 'Reconcile activity'}
-                {modal === 'reconciliation' && 'Reconcile with Alaska'}
-                {modal === 'card-review' && 'Import bank statements'}
+                {modal === 'reconciliation' && <><span aria-hidden="true">🔍</span> Audit Alaska activity</>}
+                {modal === 'card-review' && <><span aria-hidden="true">📄</span> Import bank statements</>}
                 {modal === 'card-csv-review' && 'Review statement CSV'}
                 {['fix-data', 'statement-fix'].includes(modal) && 'Fix data'}
               </h2>
@@ -592,40 +609,26 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-2xl text-slate-500 hover:bg-slate-50">×</button>
             </div>
             <div className="p-5">
-              {modal === 'reconcile' && (
-                <div className="space-y-3">
-                  <button type="button" onClick={() => setModal('reconciliation')}
-                    className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
-                    <span className="block font-medium text-slate-800">Alaska Points Activity</span>
-                    <span className="block text-sm text-slate-600">Compare credited status points using your Alaska CSV.</span>
-                  </button>
-                  {!demo && (
-                    <button type="button" onClick={() => setModal('card-review')}
-                      className="w-full rounded-xl border border-slate-200 p-3 text-left hover:bg-slate-50">
-                      <span className="block font-medium text-slate-800">Bank of America statements</span>
-                      <span className="block text-sm text-slate-600">Use statement charges for the dates they cover.</span>
-                    </button>
-                  )}
-                </div>
-              )}
-              {(modal === 'reconciliation' || returnToAlaska) && (
+              {(modal === 'reconciliation' || statementImportSource === 'reconciliation') && (
                 <div hidden={modal !== 'reconciliation'}>
-                  <AlaskaReconciliation activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
+                  <AlaskaReconciliation audit={alaskaAudit} activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
                     onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                     onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')}
                     onCorrectDate={correctCardPostingDate}
-                    onImportStatements={demo ? undefined : () => { setReturnToAlaska(true); setModal('card-review') }} />
+                    onClose={() => setModal(null)}
+                    onImportStatements={demo ? undefined : () => { setStatementImportSource('reconciliation'); setModal('card-review') }} />
                 </div>
               )}
               {['card-review', 'statement-fix'].includes(modal) && (
-                <StatementImport records={records} year={year} backup={statementImportBackup}
-                  onSave={saveStatementImport} onUndo={undoStatementImport} onLegacyReview={() => setModal('card-csv-review')}
+                <StatementImport records={records} year={year}
+                  onSave={saveStatementImport} onRemove={removeStatementImport} onLegacyReview={() => setModal('card-csv-review')}
                   fixing={modal === 'statement-fix'} onFixData={() => setModal('statement-fix')} onBackToImport={() => setModal('card-review')}
                   cardAssignmentBackup={cardAssignmentBackup} onAssignCards={saveCardAssignments} onUndoCardAssignment={undoCardAssignments} />
               )}
               {modal === 'fix-data' && (
                 <FixData records={records} entries={unassignedImports} year={year} backup={cardAssignmentBackup}
-                  onSave={saveCardAssignments} onUndo={undoCardAssignments} onIdentifyCard={() => setModal('card-review')} />
+                  onSave={saveCardAssignments} onUndo={undoCardAssignments}
+                  onIdentifyCard={() => { setStatementImportSource('fix-data'); setModal('card-review') }} />
               )}
               {modal === 'card-csv-review' && (
                 <CardStatementReview activities={allActivities} year={year} backup={statementBackup} csvOnly

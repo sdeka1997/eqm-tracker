@@ -179,7 +179,7 @@ export function useActivities(uid, year) {
           throw new Error('An assigned entry changed. Reopen Fix data before making more changes.')
         }
         if (coveredPlaidDate(entry, latestCoverage)) {
-          throw new Error('A newer statement uses this card assignment. Undo that statement import first.')
+          throw new Error('A newer statement uses this card assignment. Remove that statement first.')
         }
         const { before } = backup.changes[index]
         transaction.update(snapshot.ref, Object.fromEntries(Object.keys(backup.after)
@@ -189,22 +189,39 @@ export function useActivities(uid, year) {
     })
   }
 
-  async function undoStatementImport(backupId) {
+  async function removeStatementImport(statement) {
     const userRef = doc(db, 'users', uid)
+    const activitiesRef = collection(userRef, 'activities')
+    const statementRef = doc(activitiesRef, statement.id)
     await runTransaction(db, async transaction => {
-      const user = (await transaction.get(userRef)).data()
-      const backup = user?.statementImportBackup
-      if (backup?.id !== backupId) throw new Error('The last statement import changed. Review the current backup.')
-      const periods = await Promise.all(backup.periodIds.map(id => transaction.get(doc(userRef, 'activities', id))))
-      if (periods.some(period => period.data()?.type !== statementPeriodType || period.data().rows.some(row => row.plannedAs))) {
-        throw new Error('Unlink any planned purchases from the last statement import before undoing it.')
+      const [userSnapshot, statementSnapshot] = await Promise.all([transaction.get(userRef), transaction.get(statementRef)])
+      const user = userSnapshot.data()
+      const saved = statementSnapshot.data()
+      if (saved?.type !== statementPeriodType || saved.fingerprint !== statement.fingerprint
+        || saved.createdAt?.valueOf() !== statement.createdAt?.valueOf()) {
+        throw new Error('This statement changed. Review the saved statements again.')
       }
-      for (const period of periods) transaction.delete(period.ref)
-      transaction.update(userRef, {
-        cardSyncRevision: (user.cardSyncRevision || 0) + 1,
-        statementImportCoverage: user.statementImportCoverage.filter(period => !backup.periodIds.includes(period.id)),
-        statementImportBackup: deleteField(),
-      })
+
+      // Inherited links remain on the bank charges. Restore only purchases linked directly to statement rows.
+      const purchases = saved.rows.flatMap(row => row.plannedAs ? [row.plannedAs] : [])
+      // The statement delete and coverage update use the other two transaction writes.
+      if (purchases.length > 498) {
+        throw new Error('Unmatch some planned purchases from this statement before removing it.')
+      }
+      for (const purchase of purchases) {
+        transaction.set(doc(activitiesRef), { ...purchase, ...yearOf(purchase), createdAt: serverTimestamp() })
+      }
+
+      const backup = user?.statementImportBackup
+      const remainingPeriodIds = backup?.periodIds?.filter(id => id !== statement.id)
+      transaction.delete(statementRef)
+      transaction.set(userRef, {
+        cardSyncRevision: (user?.cardSyncRevision || 0) + 1,
+        statementImportCoverage: (user?.statementImportCoverage || []).filter(period => period.id !== statement.id),
+        ...(remainingPeriodIds && remainingPeriodIds.length !== backup.periodIds.length && {
+          statementImportBackup: remainingPeriodIds.length ? { ...backup, periodIds: remainingPeriodIds } : deleteField(),
+        }),
+      }, { merge: true })
     })
   }
 
@@ -314,7 +331,8 @@ export function useActivities(uid, year) {
         }
         const unchanged = activity.type === 'card_spend' ? sameReviewedCard(saved, activity)
           : saved && ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus',
-            'importedFrom', 'manuallyFlown', 'alaskaFlightKey'].every(field => saved[field] === activity[field])
+            'importedFrom', 'manuallyFlown', 'alaskaFlightKey', 'alaskaActivityKey', 'statusPointsSource', 'description']
+            .every(field => saved[field] === activity[field])
         if (!unchanged
           || (activity.type === 'card_spend' && data.excludedFromCardPoints && !data.statementMatchKey && saved.plannedAs)) {
           throw new Error('A transaction changed while you were reviewing. Reload the upload and review again.')
@@ -405,10 +423,23 @@ export function useActivities(uid, year) {
     })
   }
 
-  async function updateActivity(id, data) {
+  async function updateActivity(id, data, reviewedFlight) {
     if (statementEntryId(id)) throw new Error('Verified statement dates and amounts are set by the PDF.')
-    if (isDemoUid(uid)) return demoDb.update('activities', id, { ...data, ...yearOf(data) })
-    await updateDoc(doc(db, 'users', uid, 'activities', id), { ...data, ...yearOf(data) })
+    const changes = { ...data, ...yearOf(data) }
+    if (isDemoUid(uid)) return demoDb.update('activities', id, changes)
+    const ref = doc(db, 'users', uid, 'activities', id)
+    if (reviewedFlight && ['statusPoints', 'date', 'distanceMiles', 'alaskaFlightKey'].some(field => Object.hasOwn(data, field))) {
+      return runTransaction(db, async transaction => {
+        const saved = (await transaction.get(ref)).data()
+        const reviewedFields = ['type', 'date', 'flightNumber', 'origin', 'destination', 'distanceMiles', 'bookingType', 'fareOption', 'manuallyFlown',
+          'statusPoints', 'statusPointsSource', 'alaskaFlightKey']
+        if (!saved || reviewedFields.some(field => saved[field] !== reviewedFlight[field])) {
+          throw new Error('This flight changed while you were editing. Reopen it and try again.')
+        }
+        transaction.update(ref, changes)
+      })
+    }
+    await updateDoc(ref, changes)
   }
 
   async function correctCardPostingDate(activity, date, { excludedFromCardPoints, plaidMatch } = {}) {
@@ -516,5 +547,5 @@ export function useActivities(uid, year) {
   const earnedPoints = livePoints - statusBreakdown.card.live
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = livePoints + plannedPoints
-  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, unlinkArchivedCardProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, undoStatementImport, saveCardAssignments, undoCardAssignments }
+  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, unlinkArchivedCardProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, removeStatementImport, saveCardAssignments, undoCardAssignments }
 }

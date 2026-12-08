@@ -42,7 +42,7 @@ export function parseAlaskaActivity(text) {
       record.slice(-4).every(value => pointsPattern.test(value))) {
       record = [record[0], record.slice(1, -5).join(', '), ...record.slice(-5)]
     }
-    const [rawDate, activity, status, , , , rawPoints] = record
+    const [rawDate, activity, status, basePoints, bonusPoints, totalPoints, rawPoints] = record
     const date = parseDate(rawDate)
     if (record.length !== 7 || !date || !activity || !pointsPattern.test(rawPoints)) {
       throw new Error(`Alaska CSV record ${i + 2} could not be read. Check the export before comparing totals.`)
@@ -59,6 +59,7 @@ export function parseAlaskaActivity(text) {
       date,
       status,
       points,
+      rewardPoints: [basePoints, bonusPoints, totalPoints].map(value => value.replaceAll(',', '')),
       kind,
       key: route ? flightKey(date, route[3], route[1], route[2]) : null,
       label: route ? [route[3], `${route[1]} → ${route[2]}`].filter(Boolean).join(' · ') : activity,
@@ -75,7 +76,7 @@ function cardSpendPoints(months) {
   return months.reduce((total, month) => total + month.spendPoints, 0)
 }
 
-function plaidSpendEstimate(activities, periods, year, start, end, months) {
+function plaidSpendEstimate(activities, periods, year, start, end, months, includeMonth = () => true) {
   const latestByCard = new Map()
   for (const period of periods) {
     const end = latestByCard.get(period.accountLast4)
@@ -93,11 +94,16 @@ function plaidSpendEstimate(activities, periods, year, start, end, months) {
     }
   }
   if (!plaidOutside.size) return { points: 0, statementCutoff: null }
-  const withoutPlaidOutside = getCardMonths(activities.filter(activity => !plaidOutside.has(activity)), year, end)
+  const withoutPlaidOutside = getCardMonths(activities.filter(activity => !plaidOutside.has(activity)), year, end).filter(includeMonth)
   return {
     points: cardSpendPoints(months) - cardSpendPoints(withoutPlaidOutside),
     statementCutoff: cutoffs.size === 1 ? [...cutoffs][0] : null,
   }
+}
+
+function dateCovered(report, date) {
+  return report.ranges ? report.ranges.some(({ start, end }) => date >= start && date <= end)
+    : date >= report.start && date <= report.end
 }
 
 export function compareStatusTotals(report, activities, year, today = getToday(), periods = []) {
@@ -127,9 +133,26 @@ export function compareStatusTotals(report, activities, year, today = getToday()
   const through = trackerAt(throughMonths, end)
   through.card = cardSpendPoints(cardThroughMonths)
   const current = trackerAt(currentMonths, today)
+  const uncovered = { flights: 0, card: 0, bonus: 0, misc: 0 }
+  const isComparedMonth = month => !report.ranges || (month.close <= cardEnd && dateCovered(report, month.close))
+  const comparedMonths = cardThroughMonths.filter(isComparedMonth)
+  if (report.ranges && cardEnd) {
+    before.card = cardSpendPoints(currentMonths.filter(month => month.close < report.start))
+    through.card = before.card + cardSpendPoints(cardThroughMonths.filter(month => month.close >= report.start && month.close <= cardEnd))
+    uncovered.card = through.card - before.card - cardSpendPoints(comparedMonths)
+  }
+  for (let index = 1; index < (report.ranges?.length || 0); index++) {
+    const gapStart = report.ranges[index - 1].end
+    if (gapStart >= end) break
+    const nextStart = report.ranges[index].start
+    const gapEnd = nextStart > end ? end : new Date(Date.parse(nextStart) - 86400000).toISOString().slice(0, 10)
+    const beforeGap = trackerAt(getCardMonths(activities, year, gapStart), gapStart)
+    const throughGap = trackerAt(getCardMonths(activities, year, gapEnd), gapEnd)
+    for (const group of ['flights', 'bonus', 'misc']) uncovered[group] += throughGap[group] - beforeGap[group]
+  }
 
   const groups = Object.keys(alaska).map(group => {
-    const tracker = through[group] - before[group]
+    const tracker = through[group] - before[group] - uncovered[group]
     return {
       group, alaska: alaska[group], tracker, difference: tracker - alaska[group],
       before: before[group], after: current[group] - through[group], current: current[group],
@@ -137,10 +160,11 @@ export function compareStatusTotals(report, activities, year, today = getToday()
   })
   const totals = Object.fromEntries(['alaska', 'tracker', 'difference', 'before', 'after', 'current']
     .map(field => [field, groups.reduce((sum, group) => sum + group[field], 0)]))
-  const plaidCompared = cardEnd ? plaidSpendEstimate(activities, periods, year, report.start, cardEnd, cardThroughMonths) : null
+  const compareStart = report.ranges ? `${report.start.slice(0, 7)}-01` : report.start
+  const plaidCompared = cardEnd ? plaidSpendEstimate(activities, periods, year, compareStart, cardEnd, comparedMonths, isComparedMonth) : null
   const laterStart = cardEnd ? new Date(Date.parse(cardEnd) + 86400000).toISOString().slice(0, 10) : report.start
   const plaidLater = plaidSpendEstimate(activities, periods, year, laterStart, today, currentMonths)
-  return { end, cardEnd, groups, totals, plaidCompared, plaidLater }
+  return { end, cardEnd, groups, totals, plaidCompared, plaidLater, uncovered }
 }
 
 export function cardSpendReviewItems(activities, date, today = getToday()) {
@@ -168,11 +192,19 @@ function flightDayRoute(key) {
   return `${date}|${origin}|${destination}`
 }
 
+export function alaskaFlightCorrection(flight, row) {
+  return {
+    activity: flight,
+    data: { statusPoints: row.points, alaskaFlightKey: row.key,
+      ...(flight.statusPointsSource === 'manual' && { statusPointsSource: null }) },
+  }
+}
+
 export function compareAlaskaActivity(report, activities, { today = getToday() } = {}) {
   const years = new Set([Number(report.start.slice(0, 4)), Number(report.end.slice(0, 4))])
   const charges = activities.filter(item => item.type === 'card_spend' && item.date && item.date <= today)
   const cardMonths = [...years].flatMap(year => getCardMonths(charges, year, today))
-    .filter(month => month.close && month.close <= today && month.close >= report.start && month.close <= report.end)
+    .filter(month => month.close && month.close <= today && dateCovered(report, month.close))
   const byClose = new Map(cardMonths.map(month => [month.close, month]))
   const cardCreditsByMonth = new Map()
   for (const row of report.rows) {
@@ -183,7 +215,7 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
 
   const availableFlights = activities.filter(a => isFlight(a) && !isManualFlight(a) &&
     countsTowardStatus(a, today) && a.date && a.date <= today && years.has(Number(a.date.slice(0, 4))))
-  const flights = availableFlights.filter(a => a.date >= report.start && a.date <= report.end)
+  const flights = availableFlights.filter(a => dateCovered(report, a.date))
   const bonuses = activities.filter(activity => activity.type === 'anniversary_bonus' && activity.date <= today)
   const misc = activities.filter(activity => activity.type === 'misc')
   const miscCounts = new Map()
@@ -241,13 +273,17 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
       }
     }
     const key = row.kind === 'other' ? miscKey(row.date, row.label, row.points) : null
+    const earlierKeys = row.previousPoints?.map(points => miscKey(row.date, row.label, points))
+      .filter(previous => !miscCounts.has(previous)) || []
     const existingMisc = key ? misc.find(activity => activity.alaskaActivityKey === key
-      || miscKey(activity.date, activity.description || '', activity.statusPoints) === key) : null
+      || miscKey(activity.date, activity.description || '', activity.statusPoints) === key)
+      || misc.find(activity => earlierKeys.includes(activity.alaskaActivityKey)) : null
     // A manually entered credit may have a shorter description. Flag a possible
     // overlap for review instead of assuming it should be imported a second time.
     const possibleMisc = key && misc.some(activity => activity.statusPoints === row.points
       && Math.abs(Date.parse(activity.date) - Date.parse(row.date)) <= 2 * 86400000
       && (!activity.alaskaActivityKey || /\bLYFT\b/i.test(row.label) && /\bLYFT\b/i.test(activity.description || '')))
+    const possibleDuplicate = !!key && !existingMisc && (possibleMisc || miscCounts.get(key) > 1)
     const matchedActivity = flight || bonus || existingMisc
     const isCard = row.kind === 'card'
     const cardMonth = isCard ? byClose.get(row.date) : undefined
@@ -261,16 +297,17 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     const positiveCredit = row.date <= today && row.status.toLowerCase() === 'credited' && row.points > 0
     const canChooseFlight = positiveCredit && !!row.key && !flight && !duplicate
     if (positiveCredit) {
-      if (flight && trackerPoints !== row.points) change = {
-        activity: flight,
-        data: { statusPoints: row.points, ...(flight.manuallyFlown ? { alaskaFlightKey: row.key } : {}) },
+      if (flight && trackerPoints !== row.points) change = alaskaFlightCorrection(flight, row)
+      if (suggestedFlight) change = alaskaFlightCorrection(suggestedFlight, row)
+      if (existingMisc && trackerPoints !== row.points && miscCounts.get(key) === 1) {
+        change = { activity: existingMisc, data: { statusPoints: row.points, alaskaActivityKey: key } }
       }
-      if (suggestedFlight) change = { activity: suggestedFlight, data: { statusPoints: row.points, alaskaFlightKey: row.key } }
-      if (key && !existingMisc && !possibleMisc && miscCounts.get(key) === 1 && /^POINTS\.COM\s/i.test(row.label)) {
+      if (key && !existingMisc && !possibleDuplicate && /^POINTS\.COM\s/i.test(row.label)) {
         change = { data: { type: 'misc', date: row.date, description: row.label, statusPoints: row.points, alaskaActivityKey: key } }
       }
     }
-    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, suggestedFlight, canChooseFlight }
+    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, trackerFlightId: flight?.id,
+      suggestedFlight, canChooseFlight, possibleDuplicate }
   }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review')
   const cardRows = rows.filter(row => row.kind === 'card')
   for (const month of cardMonths) {

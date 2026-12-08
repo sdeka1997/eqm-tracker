@@ -1,5 +1,5 @@
 import StatementMatchSearch from './StatementMatchSearch'
-import ReconciliationUpload from './ReconciliationUpload'
+import FileUpload from './FileUpload'
 import { useMemo, useRef, useState } from 'react'
 import { alaskaTicketNumber, cardActivityTicketNumber, compareStatementSpend, historicalPlaidTickets, identifyStatementRows, matchCardStatement, nearbyStatementEntry, parseCardStatement, plaidTicketReport, sameStatementAmount, statementCorrection, statementDuplicateGroups, statementRowIdentity } from '../utils/cardStatement'
 import { getCardMonths } from '../utils/calculations'
@@ -404,7 +404,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
             </details>
           ) : <p className="py-1 font-medium text-slate-700">Statement CSV loaded</p>
         )}
-        <ReconciliationUpload
+        <FileUpload
           compact={rows.length > 0}
           label={rows.length ? 'Change files' : 'Choose statements'}
           description={csvOnly ? 'Prepared card statement CSV' : 'Bank of America PDFs for one card, or one prepared CSV'}
@@ -413,11 +413,7 @@ export default function CardStatementReview({ activities, year, backup, loadPlai
           disabled={saving || checkingPlaid}
           accept={csvOnly ? '.csv,text/csv' : '.pdf,.csv,application/pdf,text/csv'}
           multiple={!csvOnly}
-          onChange={event => {
-            const files = Array.from(event.target.files)
-            event.target.value = ''
-            if (files.length) upload(files)
-          }}
+          onFiles={upload}
         />
       </div>
       {error && <p role="alert" className="text-red-700">{error}</p>}

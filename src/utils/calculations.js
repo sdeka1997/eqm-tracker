@@ -35,8 +35,7 @@ export const isProjectionAwaitingMatch = (a, today = getToday()) =>
 
 export const countsTowardStatus = (a, today = getToday()) => {
   if (!isFlight(a)) return true
-  if (isManualFlight(a)) return !!a.date && a.date > today
-  return a.countsTowardStatus !== false
+  return a.countsTowardStatus !== false && (!isManualFlight(a) || (!!a.date && a.date > today))
 }
 export function getToday() {
   const now = new Date()
@@ -138,6 +137,12 @@ export const FARE_OPTIONS = {
 }
 
 export const SP_MINIMUM = 500
+
+export function canUseCreditedMiles(flight, earningMethod) {
+  const fare = FARE_OPTIONS[flight.bookingType]?.find(option => option.value === flight.fareOption)
+  return earningMethod === 'distance' && flight.statusPoints > SP_MINIMUM
+    && (flight.bookingType === 'award' || fare?.multiplier === 1)
+}
 
 export function isAwardBooking(bookingType) {
   return bookingType === 'award' || bookingType === 'partner_award'

@@ -1,8 +1,35 @@
 import { isStatementBillPayment } from './bankOfAmericaStatement.js'
 import { matchCardStatement } from './cardStatement.js'
+import { shiftDate } from './plaidSync.js'
 
 export const statementPeriodType = 'card_statement_period'
 export const maxCardAssignments = 499
+
+export function groupSavedStatements(statements) {
+  const byCard = new Map()
+  for (const statement of statements) {
+    const key = statement.accountKey || statement.accountLast4
+    if (!byCard.has(key)) byCard.set(key, [])
+    byCard.get(key).push(statement)
+  }
+
+  return [...byCard.entries()].map(([key, periods]) => {
+    periods.sort((a, b) => a.start.localeCompare(b.start))
+    const entries = []
+    let latestEnd = periods[0].end
+    let gapCount = 0
+    for (const period of periods) {
+      const nextDay = shiftDate(latestEnd, 1)
+      if (period.start > nextDay) {
+        entries.push({ start: nextDay, end: shiftDate(period.start, -1) })
+        gapCount++
+      }
+      entries.push({ start: period.start, end: period.end, period })
+      if (period.end > latestEnd) latestEnd = period.end
+    }
+    return { key, last4: periods[0].accountLast4, entries: entries.reverse(), latestEnd, gapCount }
+  }).sort((a, b) => a.last4.localeCompare(b.last4))
+}
 
 export function isBankImport(activity) {
   return activity.type === 'card_spend' && (activity.source === 'plaid' || activity.source === 'teller'

@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cardSpendReviewItems, compareAlaskaActivity, compareStatusTotals } from '../src/utils/alaskaReconciliation.js'
+import { cardSpendReviewItems, compareAlaskaActivity, compareStatusTotals, parseAlaskaActivity } from '../src/utils/alaskaReconciliation.js'
+import { canUseCreditedMiles } from '../src/utils/calculations.js'
+
+test('an exact Alaska correction records the match and keeps its route distance', () => {
+  const report = parseAlaskaActivity('Date,Activity,Status,Points,Bonus Points,Total Points,Status Points\n'
+    + '11/24/2026,PHL-MAD AA740,Credited,3682,0,3682,3682')
+  const flight = { id: 'flight', type: 'flight', importedFrom: 'gmail_sync', date: '2026-11-24', flightNumber: 'AA 740',
+    origin: 'PHL', destination: 'MAD', bookingType: 'award', distanceMiles: 3672, statusPoints: 3672 }
+  const [row] = compareAlaskaActivity(report, [flight], { today: '2026-12-08' }).rows
+  assert.equal(row.trackerFlightId, flight.id)
+  assert.deepEqual(row.change.data, { statusPoints: 3682, alaskaFlightKey: report.rows[0].key })
+  const manual = { ...flight, statusPoints: 3680, statusPointsSource: 'manual' }
+  const [manualReview] = compareAlaskaActivity(report, [manual], { today: '2026-12-08' }).rows
+  assert.deepEqual(manualReview.change.data, { ...row.change.data, statusPointsSource: null })
+  const [sameCredit] = compareAlaskaActivity(report, [{ ...manual, statusPoints: 3682 }], { today: '2026-12-08' }).rows
+  assert.equal(sameCredit.result, 'Match')
+  assert.equal(sameCredit.change, null)
+  assert.equal(canUseCreditedMiles({ ...flight, ...row.change.data }, 'distance'), true)
+  assert.equal(canUseCreditedMiles({ ...flight, statusPoints: 500 }, 'distance'), false)
+  assert.equal(canUseCreditedMiles({ ...flight, bookingType: 'partner_direct', fareOption: 'business' }, 'distance'), false)
+  assert.equal(canUseCreditedMiles(flight, 'spend'), false)
+})
 
 test('card review includes posted charges and refunds within three days of either month boundary', () => {
   const activities = [

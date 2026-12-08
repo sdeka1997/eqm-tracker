@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { calculateFlightPoints, countsTowardStatus, FARE_OPTIONS, formatMonth, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, isProjectionAwaitingMatch, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
+import { calculateFlightPoints, canUseCreditedMiles, countsTowardStatus, FARE_OPTIONS, formatMonth, getToday, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, isProjectionAwaitingMatch, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
 import MatchPicker, { dayGapLabel, FlagNote } from './MatchPicker'
 import FlightFields from './FlightFields'
 import Modal from './Modal'
@@ -8,118 +8,163 @@ import ModalFooter from './ModalFooter'
 import { useUndoDelete } from '../hooks/useUndoDelete'
 import UndoToasts from './UndoToasts'
 
-function FlightEditModal({ flight, earningMethod, editableDate, renderExtra, onSave, onMarkFlown, onDelete, onClose }) {
+function displayMiles(flight, earningMethod, alaskaCredited) {
+  return alaskaCredited && canUseCreditedMiles(flight, earningMethod) ? flight.statusPoints : flight.distanceMiles
+}
+
+function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, onSave, onMarkFlown, onDelete, onClose }) {
   useEscapeClose(onClose)
-  const [distanceMiles, setDistanceMiles] = useState(flight.distanceMiles || 0)
+  const [original] = useState(flight)
+  const [milesDraft, setMilesDraft] = useState(null)
   const [bookingType, setBookingType] = useState(flight.bookingType || '')
   const [fareOption, setFareOption] = useState(flight.fareOption || '')
   const [pnr, setPnr] = useState(flight.confirmationNumber || '')
   const [flightNumber, setFlightNumber] = useState(flight.flightNumber || '')
-  const [editingFlightNumber, setEditingFlightNumber] = useState(false)
+  const [editingField, setEditingField] = useState(null)
   const [date, setDate] = useState(flight.date || '')
-  const [savingFlown, setSavingFlown] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
 
+  const alaskaCredited = Boolean(alaskaCreditKey)
   const fareOpts = FARE_OPTIONS[bookingType] || []
   const selectedFare = fareOpts.find(o => o.value === fareOption) || fareOpts[0]
-  const livePoints = flight.alaskaFlightKey ? flight.statusPoints ?? 0 : calculateFlightPoints({ earningMethod, distanceMiles, bookingType, fareOption })
+  const distanceMiles = milesDraft === null ? flight.distanceMiles || 0 : Number(milesDraft)
+  const changedMiles = distanceMiles !== (flight.distanceMiles || 0)
+  const changedFare = bookingType !== (flight.bookingType || '') || fareOption !== (flight.fareOption || '')
+  const validMiles = milesDraft === null || (/^\d+$/.test(milesDraft) && Number.isSafeInteger(distanceMiles))
+  const savedManual = flight.statusPointsSource === 'manual'
+  const updateEstimate = !alaskaCredited && (changedMiles || (!savedManual && (flight.statusPoints == null || changedFare)))
+  const livePoints = updateEstimate && validMiles
+    ? calculateFlightPoints({ earningMethod, distanceMiles, ticketPrice: flight.ticketPrice, bookingType, fareOption })
+    : flight.statusPoints ?? 0
+  const hasCreditedMiles = alaskaCredited && canUseCreditedMiles(flight, earningMethod)
+  const parsedDate = new Date(date)
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(+parsedDate) && parsedDate.toISOString().slice(0, 10) === date
+  const saveDisabled = !bookingType || !validMiles || !validDate || saving
 
   function flightUpdates() {
+    const number = flightNumber.toUpperCase().trim() || null
     return {
-      distanceMiles,
+      ...(changedMiles && { distanceMiles }),
       bookingType,
       fareOption,
       fareLabel: selectedFare?.label || '',
       multiplier: selectedFare?.multiplier ?? 1,
-      statusPoints: livePoints,
+      ...(updateEstimate && { statusPoints: livePoints, ...(savedManual && { statusPointsSource: null }) }),
       confirmationNumber: pnr || null,
-      flightNumber: flightNumber.toUpperCase().trim() || null,
-      ...(editableDate && date ? { date } : {}),
+      flightNumber: number,
+      ...(date !== flight.date && { date }),
+      ...(alaskaCreditKey && !flight.alaskaFlightKey && (date !== flight.date || number !== flight.flightNumber) && { alaskaFlightKey: alaskaCreditKey }),
     }
   }
 
-  async function markFlown() {
-    setSavingFlown(true)
+  async function submit(save) {
+    if (saveDisabled) return
+    setSaving(true)
     setSaveError('')
     try {
-      await onMarkFlown(flightUpdates())
+      await save(flightUpdates(), original)
     } catch (error) {
       setSaveError(error.message)
-      setSavingFlown(false)
+    } finally {
+      setSaving(false)
     }
   }
+
+  const inlineEdit = {
+    autoFocus: true,
+    onBlur: () => setEditingField(null),
+    onKeyDown: event => {
+      if (!['Enter', 'Escape'].includes(event.key)) return
+      event.stopPropagation()
+      if (event.key === 'Enter' && event.currentTarget.type === 'date') return
+      setEditingField(null)
+    },
+  }
+  const inlineInputClass = 'border-b border-alaska-blue outline-none bg-transparent text-slate-600'
+  const inlineButtonClass = 'cursor-pointer hover:text-alaska-blue hover:underline underline-offset-2'
 
   return (
     <Modal onClose={onClose}>
-        <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+        <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
           <div>
             <h2 className="font-semibold text-slate-800">{flight.origin} → {flight.destination}</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              {flight.date}
+              {editingField === 'date' ? (
+                <input {...inlineEdit} aria-label="Flight date" type="date" value={date}
+                  onChange={event => setDate(event.target.value)} className={inlineInputClass} />
+              ) : (
+                <button type="button" aria-label="Edit flight date" className={inlineButtonClass} onClick={() => setEditingField('date')}>
+                  {date || 'Add date'}
+                </button>
+              )}
               {' · '}
-              {editingFlightNumber ? (
+              {editingField === 'flightNumber' ? (
                 <input
-                  autoFocus
+                  {...inlineEdit}
+                  aria-label="Flight number"
                   value={flightNumber}
                   onChange={e => setFlightNumber(e.target.value.toUpperCase())}
-                  onBlur={() => setEditingFlightNumber(false)}
-                  onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') setEditingFlightNumber(false) }}
-                  className="font-mono text-xs border-b border-alaska-blue outline-none bg-transparent w-20 text-slate-600"
+                  className={`${inlineInputClass} font-mono w-20`}
                 />
               ) : (
-                <span
-                  onClick={() => setEditingFlightNumber(true)}
-                  className="cursor-pointer hover:text-alaska-blue font-mono"
-                  title="Click to edit flight number"
+                <button type="button" aria-label="Edit flight number"
+                  onClick={() => setEditingField('flightNumber')}
+                  className={`${inlineButtonClass} font-mono`}
                 >
                   {flightNumber || 'add flight #'}
-                </span>
+                </button>
               )}
-              {distanceMiles > 0 && ` · ${distanceMiles.toLocaleString()} mi`}
+              {' · '}
+              {hasCreditedMiles ? (
+                <span title="Alaska credited miles">{flight.statusPoints.toLocaleString()} mi</span>
+              ) : editingField === 'miles' ? (
+                <>
+                  <input {...inlineEdit} aria-label="Flight miles" aria-invalid={!validMiles} inputMode="numeric"
+                    value={milesDraft ?? String(distanceMiles)} onChange={event => setMilesDraft(event.target.value)}
+                    className={`${inlineInputClass} w-14`} />{' mi'}
+                </>
+              ) : (
+                <button type="button" aria-label="Edit flight miles" className={inlineButtonClass} onClick={() => setEditingField('miles')}>
+                  {validMiles && distanceMiles > 0 ? `${distanceMiles.toLocaleString()} mi` : 'Add miles'}
+                </button>
+              )}
             </p>
           </div>
-          <div className="text-right">
+          <div className="shrink-0 text-right">
             <div className="text-xl font-black text-alaska-blue">+{livePoints.toLocaleString()}</div>
-            <div className="text-xs text-slate-400">SP</div>
+            <div className="text-xs text-slate-400">{savedManual && !updateEstimate && !alaskaCredited ? 'Manual SP' : 'SP'}</div>
           </div>
         </div>
         <div className="p-5 space-y-3">
           <FlightFields
-            distanceMiles={distanceMiles} onDistanceChange={setDistanceMiles}
+            hideDistance
             bookingType={bookingType} onBookingTypeChange={setBookingType}
             fareOption={fareOption} onFareOptionChange={setFareOption}
-            {...(editableDate ? {} : { pnr, onPnrChange: setPnr })}
+            {...(isManualFlight(flight) ? {} : { pnr, onPnrChange: setPnr })}
           />
-          {editableDate && (
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1.5">Date</label>
-              <input
-                type="date"
-                value={date}
-                onChange={e => setDate(e.target.value)}
-                className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-alaska-blue"
-              />
-            </div>
-          )}
+          {!validDate && <p role="alert" className="text-xs text-red-700">Enter a valid flight date.</p>}
+          {!validMiles && <p role="alert" className="text-xs text-red-700">Enter a whole number of miles, zero or higher.</p>}
+          {saveError && <p role="alert" className="text-xs text-red-700">{saveError}</p>}
           {renderExtra?.({ date })}
           {onMarkFlown && date && isManualFlightOverdue({ ...flight, date }) && (
             <div className="space-y-2 border-t border-slate-100 pt-3">
               <p className="text-xs text-slate-600">Confirm the flight details and SP above to count this flight in your estimate.</p>
-              <button type="button" onClick={markFlown} disabled={savingFlown || !bookingType}
+              <button type="button" onClick={() => submit(onMarkFlown)} disabled={saveDisabled}
                 className="rounded-lg border border-alaska-blue px-3 py-1.5 text-sm font-semibold text-alaska-blue disabled:opacity-40">
-                {savingFlown ? 'Saving…' : 'Mark as flown'}
+                {saving ? 'Saving…' : 'Mark as flown'}
               </button>
-              {saveError && <p role="alert" className="text-xs text-red-700">{saveError}</p>}
             </div>
           )}
         </div>
-        <ModalFooter onDelete={onDelete} onCancel={onClose} onSave={() => onSave(flightUpdates())} saveDisabled={!bookingType || savingFlown} />
+        <ModalFooter onDelete={saving ? undefined : onDelete} onCancel={onClose} onSave={() => submit(onSave)} saveDisabled={saveDisabled} />
     </Modal>
   )
 }
 
-export default function ActivityLog({ activities, earningMethod, onAdd, onDelete, onUpdate, onCancellationResolved }) {
+export default function ActivityLog({ activities, earningMethod, creditedFlightKeys, onAdd, onDelete, onUpdate, onCancellationResolved }) {
   const currentMonth = new Date().toISOString().slice(0, 7)
+  const today = getToday()
   const [expanded, setExpanded] = useState(() => new Set(['__default__']))
   const [editing, setEditing] = useState(null)
   const { requestDelete, undo, queue: undoQueue, pendingIds, deleteError } = useUndoDelete(onDelete, activities)
@@ -144,6 +189,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
   const months = Object.keys(byMonth).sort((a, b) => b.localeCompare(a))
 
   const editingFlight = flights.find(f => f.id === editing)
+  const alaskaCreditKey = flight => flight.alaskaFlightKey || creditedFlightKeys?.get(flight.id)
 
   // Same projection system as card spend: a manual flight's edit screen lets you
   // pick the synced flight it became. Matching removes the manual flight and
@@ -207,18 +253,18 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
           key={editingFlight.id}
           flight={editingFlight}
           earningMethod={earningMethod}
-          editableDate={isManualFlight(editingFlight)}
+          alaskaCreditKey={alaskaCreditKey(editingFlight)}
           renderExtra={isManualFlight(editingFlight)
             ? ({ date }) => renderMatchSection(editingFlight, { date })
             : editingFlight.plannedAs ? () => renderMatchedBanner(editingFlight) : undefined}
-          onSave={updates => { onUpdate(editingFlight.id, updates); setEditing(null) }}
-          onMarkFlown={isManualFlight(editingFlight) ? async updates => {
+          onSave={async (updates, original) => { await onUpdate(editingFlight.id, updates, original); setEditing(null) }}
+          onMarkFlown={isManualFlight(editingFlight) ? async (updates, original) => {
             const alreadyLogged = flights.some(f => f.id !== editingFlight.id && !isManualFlight(f)
-              && f.date === updates.date && f.origin === editingFlight.origin && f.destination === editingFlight.destination
+              && f.date === (updates.date ?? editingFlight.date) && f.origin === editingFlight.origin && f.destination === editingFlight.destination
               && (!f.flightNumber || !updates.flightNumber
                 || f.flightNumber.replace(/\s/g, '').toUpperCase() === updates.flightNumber.replace(/\s/g, '').toUpperCase()))
             if (alreadyLogged) throw new Error('A flight with these details is already in your log. Match the projection to it instead.')
-            await onUpdate(editingFlight.id, { ...updates, manuallyFlown: true, countsTowardStatus: true })
+            await onUpdate(editingFlight.id, { ...updates, manuallyFlown: true, countsTowardStatus: true }, original)
             setEditing(null)
           } : undefined}
           onDelete={() => { deleteFlight(editingFlight); setEditing(null) }}
@@ -229,7 +275,7 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
       <div className="space-y-2">
         {months.map(month => {
           const items = byMonth[month]
-          const monthSP = items.reduce((sum, f) => sum + (countsTowardStatus(f) ? (f.statusPoints || 0) : 0), 0)
+          const monthSP = items.reduce((sum, f) => sum + (countsTowardStatus(f, today) ? (f.statusPoints || 0) : 0), 0)
           const overdueCount = items.filter(f => isManualFlightOverdue(f)).length
           const cancellationCount = items.filter(f => f.possibleCancellation).length
           const isDefault = expanded.has('__default__')
@@ -278,8 +324,9 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
                   {items.map(a => {
                     const isManual = isManualFlight(a)
                     const isOverdue = isManualFlightOverdue(a)
-                    const isCounted = countsTowardStatus(a)
-                    const toggleCounting = () => onUpdate(a.id, { countsTowardStatus: !isCounted })
+                    const isCounted = countsTowardStatus(a, today)
+                    const canToggleCounting = !isManual || a.date > today
+                    const miles = displayMiles(a, earningMethod, alaskaCreditKey(a))
 
                     return (
                     <div
@@ -292,23 +339,24 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
                       }${a.possibleCancellation ? ' pb-2.5' : ''}`}
                     >
                       <div className="flex items-center gap-3 px-4 py-2.5">
-                        {isManual ? (
+                        {!canToggleCounting ? (
                           <span
-                            className={`text-base p-1 ${isCounted ? '' : 'opacity-60'}`}
+                            className="text-base p-1 opacity-60"
                             title="Added by hand: a projected flight, not booked yet"
                           >
                             🗓️
                           </span>
                         ) : (
                         <button
-                          onClick={e => { e.stopPropagation(); toggleCounting() }}
+                          type="button"
+                          onClick={e => { e.stopPropagation(); onUpdate(a.id, { countsTowardStatus: !isCounted }) }}
                           aria-pressed={!isCounted}
                           className={`text-base rounded-full p-1 transition-colors ${
                             isCounted ? 'hover:bg-slate-100' : 'bg-slate-200 opacity-60 hover:opacity-100'
                           }`}
                           title={isCounted ? 'Stop counting this flight' : 'Count this flight'}
                         >
-                          ✈️
+                          {isManual ? '🗓️' : '✈️'}
                         </button>
                         )}
                         <div className="flex-1 min-w-0">
@@ -319,12 +367,12 @@ export default function ActivityLog({ activities, earningMethod, onAdd, onDelete
                           </div>
                           <div className="text-xs text-slate-400">
                             {a.date}
-                            {a.distanceMiles ? ` · ${a.distanceMiles.toLocaleString()} mi` : ''}
+                            {miles > 0 && ` · ${miles.toLocaleString()} mi`}
                             {a.manuallyFlown && <span> · Marked as flown</span>}
                             {isOverdue && <span className="ml-1.5 font-medium text-amber-600">· Overdue</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to your manual ${a.plannedAs.origin} → ${a.plannedAs.destination} (${a.plannedAs.date})`}>✓</span>}
                             {isManual && isProjectionAwaitingMatch(a) && <span className="ml-1.5 font-medium text-amber-600">· Awaiting match</span>}
-                            {!isManual && !isCounted && <span className="ml-1.5 font-medium">· Not counting</span>}
+                            {!isCounted && (a.countsTowardStatus === false || !isManual) && <span className="ml-1.5 font-medium">· Not counting</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
