@@ -301,14 +301,8 @@ export default function CardSpendSection({ months, year, cardCharges, archivedPu
                           <div className="text-xs text-slate-400">
                             {a.date}
                             {isStatementBacked(a) && (
-                              <span className="ml-1.5 inline-flex align-middle text-alaska-blue" role="img"
-                                aria-label="Verified by bank statement" title="Verified by bank statement">
-                                <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none"
-                                  stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                                  <circle cx="8" cy="8" r="6.25" />
-                                  <path d="m5.2 8 1.9 1.9 3.7-3.7" />
-                                </svg>
-                              </span>
+                              <span className="ml-1.5 text-alaska-blue" role="img"
+                                aria-label="Verified by bank statement" title="Verified by bank statement">✓</span>
                             )}
                             {a.excludedFromCardPoints && <span> · {a.statementDuplicate ? 'Duplicate · Excluded from SP' : 'Excluded from SP'}</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to ${a.plannedAs.notes || 'projected spend'}`}>✓</span>}
