@@ -248,6 +248,7 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     const possibleMisc = key && misc.some(activity => activity.statusPoints === row.points
       && Math.abs(Date.parse(activity.date) - Date.parse(row.date)) <= 2 * 86400000
       && (!activity.alaskaActivityKey || /\bLYFT\b/i.test(row.label) && /\bLYFT\b/i.test(activity.description || '')))
+    const possibleDuplicate = !!key && !existingMisc && (possibleMisc || miscCounts.get(key) > 1)
     const matchedActivity = flight || bonus || existingMisc
     const isCard = row.kind === 'card'
     const cardMonth = isCard ? byClose.get(row.date) : undefined
@@ -266,11 +267,11 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
         data: { statusPoints: row.points, ...(flight.manuallyFlown ? { alaskaFlightKey: row.key } : {}) },
       }
       if (suggestedFlight) change = { activity: suggestedFlight, data: { statusPoints: row.points, alaskaFlightKey: row.key } }
-      if (key && !existingMisc && !possibleMisc && miscCounts.get(key) === 1 && /^POINTS\.COM\s/i.test(row.label)) {
+      if (key && !existingMisc && !possibleDuplicate && /^POINTS\.COM\s/i.test(row.label)) {
         change = { data: { type: 'misc', date: row.date, description: row.label, statusPoints: row.points, alaskaActivityKey: key } }
       }
     }
-    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, suggestedFlight, canChooseFlight }
+    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, suggestedFlight, canChooseFlight, possibleDuplicate }
   }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review')
   const cardRows = rows.filter(row => row.kind === 'card')
   for (const month of cardMonths) {

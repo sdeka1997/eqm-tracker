@@ -17,6 +17,11 @@ function PointComparison({ alaska, tracker }) {
 }
 
 const pointGroups = { flights: 'Flights', card: 'Card spend', bonus: 'Card bonuses', misc: 'Miscellaneous' }
+const reviewList = new Intl.ListFormat('en-US')
+
+function countLabel(count, singular, plural = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : plural}`
+}
 
 function PlaidEstimate({ estimate }) {
   return (
@@ -113,7 +118,64 @@ function OtherFlightPicker({ row, flights, value, disabled, onChange }) {
   )
 }
 
-export default function AlaskaReconciliation({ activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements }) {
+function ReviewSection({ title, status, children }) {
+  return (
+    <section aria-label={title} className="space-y-2 rounded-xl border border-slate-200 p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+        <p className="text-xs text-slate-600">{status}</p>
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function ActivityRow({ row, children }) {
+  return (
+    <li className="min-w-0 break-words py-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <p className="text-sm font-medium text-slate-800">{row.label}</p>
+        <p className="text-xs text-slate-500">{row.date}{row.status && ` · ${row.status}`}{row.trackerDate && row.trackerDate !== row.date && ` · Tracker date ${row.trackerDate}`}</p>
+      </div>
+      <PointComparison alaska={row.points} tracker={row.trackerPoints} />
+      {children}
+    </li>
+  )
+}
+
+function FlightCreditLabel({ row }) {
+  const flight = row.chosen || row.suggestedFlight
+  if (!flight) return <>Update flight to {row.points.toLocaleString()} SP</>
+  return (
+    <>
+      {row.chosen ? 'Match to' : 'Suggested match'} {flight.flightNumber || 'flight'} · {flight.date} · {flight.origin} → {flight.destination}
+      {' · '}{(flight.statusPoints ?? 0).toLocaleString()} → {row.points.toLocaleString()} SP
+    </>
+  )
+}
+
+function CardMonthRows({ rows, pending, activities, onCorrectDate, onImportStatements }) {
+  return (
+    <ul className="divide-y divide-slate-100">
+      {rows.map(row => (
+        <li key={row.id} className="py-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-sm font-medium text-slate-800">{row.date}</p>
+            <p className={`text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-slate-600'}`}>
+              {pending ? 'Pending' : row.result === 'Alaska only' ? 'Review Alaska credit' : row.result}
+            </p>
+          </div>
+          <PointComparison alaska={row.points} tracker={row.trackerPoints} />
+          {(row.cardMonth || row.result !== 'Match') && (
+            <ReviewCardSpend row={row} activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export default function AlaskaReconciliation({ activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements, onClose }) {
   const [report, setReport] = useState(null)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(null)
@@ -151,16 +213,37 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
   const statusTotals = scopedReport ? compareStatusTotals(scopedReport, activities, year, undefined, statementPeriods) : null
 
   const available = comparison?.manualFlightOptions || []
-  const actionRows = (comparison?.rows || []).filter(row => row.change || row.canChooseFlight && available.length)
-    .map(row => {
-      const chosen = row.canChooseFlight ? available.find(flight => flight.id === manualChoices[row.id]) : undefined
-      const change = chosen ? { activity: chosen, data: { statusPoints: row.points, alaskaFlightKey: row.key } } : row.change
-      return { ...row, chosen, change }
-    })
+  const reviewRows = (comparison?.rows || []).filter(row => row.result !== 'Match' && row.kind !== 'card').map(row => {
+    const chosen = row.canChooseFlight ? available.find(flight => flight.id === manualChoices[row.id]) : undefined
+    const change = chosen ? { activity: chosen, data: { statusPoints: row.points, alaskaFlightKey: row.key } } : row.change
+    return { ...row, chosen, change }
+  })
+  const actionRows = reviewRows.filter(row => row.change || row.canChooseFlight && available.length)
   const selectedRows = actionRows.filter(row => row.change && selected[row.id])
   const selectedFlightIds = selectedRows.flatMap(row => row.change.activity ? [row.change.activity.id] : [])
   const duplicateSelection = new Set(selectedFlightIds).size !== selectedFlightIds.length
   const difference = selectedRows.reduce((total, row) => total + row.points - (row.change.activity?.statusPoints ?? 0), 0)
+
+  const flightRows = reviewRows.filter(row => row.kind === 'flight')
+  const associatedFlights = new Set(flightRows.flatMap(row => [row.suggestedFlight?.id, row.chosen?.id]))
+  const trackerOnly = (comparison?.trackerOnly || []).filter(flight => !associatedFlights.has(flight.id))
+  const flightCount = flightRows.length + trackerOnly.length
+  const miscRows = reviewRows.filter(row => row.kind === 'other')
+  const bonusRows = reviewRows.filter(row => row.kind === 'bonus')
+  const cardRows = comparison?.cardRows || []
+  const isPending = row => row.result === 'No Alaska credit in CSV' && statusTotals?.cardEnd && row.date > statusTotals.cardEnd
+  const pendingMonths = cardRows.filter(isPending)
+  const cardReviewRows = cardRows.filter(row => !['Match', 'N/A'].includes(row.result) && !isPending(row))
+  const cardMonthCount = new Set(cardReviewRows.map(row => row.date.slice(0, 7))).size
+  const reviewCounts = [
+    [flightCount, trackerOnly.length ? 'flight entry' : 'flight', trackerOnly.length ? 'flight entries' : 'flights'],
+    [miscRows.length, 'miscellaneous credit'],
+    [cardMonthCount, 'card month'], [bonusRows.length, 'card bonus', 'card bonuses'],
+  ].filter(([count]) => count > 0).map(args => countLabel(...args))
+  const matches = comparison?.rows.filter(row => row.result === 'Match' && row.kind !== 'card') || []
+  const totalsDiffer = statusTotals?.groups.some(group => group.difference !== 0)
+  const reviewTitle = reviewCounts.length ? `${reviewList.format(reviewCounts)} to review`
+    : totalsDiffer ? 'Status point totals differ' : comparison?.totals.compared ? 'Nothing to fix' : 'No credits to compare'
 
   async function save(restore = false) {
     setSaving(true)
@@ -212,121 +295,160 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
       {report && !scopedReport && <p className="text-sm text-slate-600">This file has no activity in {year}. Change the dashboard year to compare a different year.</p>}
       {comparison && (
         <div className="space-y-4">
-          {statusTotals && <StatusTotals report={scopedReport} comparison={statusTotals} />}
-          <div className="rounded-xl bg-slate-50 p-3">
-            <h3 className="mb-1 font-semibold text-slate-800">Reconciliation findings</h3>
-            {comparison.totals.compared > 0 && (
-              <p className="mt-1 text-xs text-slate-700">
-                {comparison.totals.compared} compared · {comparison.rows.filter(row => row.result === 'Points differ').length} with different points.
-                {' '}{comparison.totals.difference === 0
-                  ? 'No net point difference across matches.'
-                  : `Tracker has ${Math.abs(comparison.totals.difference).toLocaleString()} SP ${comparison.totals.difference > 0 ? 'more' : 'fewer'} across matches.`}
+          <div className="space-y-1 rounded-xl bg-slate-50 p-3" role="status">
+            <h3 className="font-semibold text-slate-800">{reviewTitle}</h3>
+            {statusTotals && (
+              <p className="text-xs text-slate-600">
+                CSV activity {scopedReport.start} to {statusTotals.end}.
+                {statusTotals.cardEnd ? ` Card spend compared through ${statusTotals.cardEnd}.` : ' No monthly card credits in this CSV.'}
               </p>
             )}
-            {comparison.totals.compared === 0 && (
-              <p className="mt-1 text-xs text-slate-700">No comparable credits in this export.</p>
+            {statusTotals?.totals.after > 0 && (
+              <p className="text-xs text-slate-600">The dashboard includes {statusTotals.totals.after.toLocaleString()} SP beyond the comparison dates.</p>
             )}
-            {comparison.trackerOnly.length > 0 && (
-              <p className="mt-1 text-xs text-slate-700">{comparison.trackerOnly.length} tracker flights without an exact CSV match.</p>
-            )}
-            {comparison.totals.unresolved > 0 && (
-              <p className="mt-1 text-xs text-amber-800">
-                {comparison.totals.unresolved} other Alaska entries unresolved · {comparison.totals.unresolvedPoints.toLocaleString()} SP
-              </p>
+            {totalsDiffer && !reviewCounts.length && (
+              <p className="text-xs text-slate-600">Open View details to see which category differs.</p>
             )}
           </div>
+
+          <ReviewSection title="Flights" status={flightCount
+            ? `${flightCount} to review`
+            : matches.some(row => row.kind === 'flight') ? 'All compared flights match' : 'No flights to compare'}>
+            {flightRows.length > 0 && (
+              <>
+                <p className="text-xs text-slate-600">Select points corrections and matches you recognize. If a flight is missing from the tracker, add it in Flights.</p>
+                <ul className="divide-y divide-slate-100">
+                  {flightRows.map(row => (
+                    <ActivityRow key={row.id} row={row}>
+                      {onApply && row.change && (
+                        <label className="mt-2 flex items-start gap-2 text-sm text-slate-700">
+                          <input type="checkbox" className="mt-1" checked={!!selected[row.id]} disabled={saving}
+                            onChange={event => setSelected(current => ({ ...current, [row.id]: event.target.checked }))} />
+                          <span><FlightCreditLabel row={row} /></span>
+                        </label>
+                      )}
+                      {onApply && row.canChooseFlight && available.length > 0 && (
+                        <OtherFlightPicker row={row} value={row.chosen?.id} disabled={saving}
+                          flights={available.filter(flight => flight.id === row.chosen?.id ||
+                            !selectedRows.some(other => other.id !== row.id && other.change.activity?.id === flight.id))}
+                          onChange={id => {
+                            setManualChoices(current => ({ ...current, [row.id]: id }))
+                            setSelected(current => ({ ...current, [row.id]: !!id }))
+                          }} />
+                      )}
+                      {!row.change && (!row.canChooseFlight || !available.length) && (
+                        <p className="mt-1 text-xs text-slate-600">Check the flight in your Alaska activity and tracker.</p>
+                      )}
+                    </ActivityRow>
+                  ))}
+                </ul>
+              </>
+            )}
+            {trackerOnly.length > 0 && (
+              <details className="text-xs text-slate-600">
+                <summary className="cursor-pointer font-medium text-alaska-blue">{countLabel(trackerOnly.length, 'tracker flight')} without a CSV match</summary>
+                <p className="mt-2">Check Alaska Points Activity for these flights. If they posted after this export, upload a newer CSV.</p>
+                <ul className="mt-1 divide-y divide-slate-100">
+                  {trackerOnly.map(flight => (
+                    <ActivityRow key={flight.id} row={{
+                      label: `${flight.flightNumber || 'Flight'} · ${flight.origin} → ${flight.destination}`,
+                      date: flight.date, trackerPoints: flight.statusPoints,
+                    }} />
+                  ))}
+                </ul>
+              </details>
+            )}
+          </ReviewSection>
+
+          <ReviewSection title="Miscellaneous" status={miscRows.length ? `${miscRows.length} to review`
+            : matches.some(row => row.kind === 'other') ? 'All compared credits match' : 'No credits to compare'}>
+            {miscRows.length > 0 && (
+              <>
+                {miscRows.some(row => row.change) && <p className="text-xs text-slate-600">Select missing partner credits you recognize to add them to the tracker.</p>}
+                <ul className="divide-y divide-slate-100">
+                  {miscRows.map(row => (
+                    <ActivityRow key={row.id} row={row}>
+                      {onApply && row.change ? (
+                        <label className="mt-2 flex items-start gap-2 text-sm text-slate-700">
+                          <input type="checkbox" className="mt-1" checked={!!selected[row.id]} disabled={saving}
+                            onChange={event => setSelected(current => ({ ...current, [row.id]: event.target.checked }))} />
+                          <span>Add {row.points.toLocaleString()} miscellaneous SP</span>
+                        </label>
+                      ) : (
+                        <p className="mt-1 text-xs text-slate-600">{row.possibleDuplicate
+                          ? 'Possible duplicate. Check Miscellaneous for an existing entry.'
+                          : 'Check this credit in Alaska Points Activity before adding it to Miscellaneous.'}</p>
+                      )}
+                    </ActivityRow>
+                  ))}
+                </ul>
+              </>
+            )}
+          </ReviewSection>
+
           {onApply && actionRows.length > 0 && (
-            <section className="rounded-xl border border-slate-200 p-3 text-sm">
-              <h3 className="font-semibold text-slate-800">Apply Alaska credits</h3>
-              <p className="mt-1 text-slate-600">Select the flight corrections and missing partner credits you recognize.{' '}
-                {demo ? 'Demo changes reset when you reload. The tracker flights shown here are sample data.' : 'Each update saves a backup and replaces the previous Alaska CSV backup.'}</p>
-              <ul className="mt-2 divide-y divide-slate-100">
-                {actionRows.map(row => (
-                  <li key={row.id} className="py-2">
-                    <label className="flex items-start gap-2">
-                      <input type="checkbox" className="mt-1" checked={!!selected[row.id]} disabled={saving || !row.change}
-                        onChange={event => setSelected(current => ({ ...current, [row.id]: event.target.checked }))} />
-                      <span>
-                        <span className="block font-medium">{row.date} · {row.label}</span>
-                        <span className="text-xs text-slate-600">{row.chosen
-                          ? `Selected: ${row.chosen.date} · ${row.chosen.flightNumber || 'Flight'} · ${row.chosen.origin} → ${row.chosen.destination} · ${(row.chosen.statusPoints ?? 0).toLocaleString()} → ${row.points.toLocaleString()} SP`
-                          : row.suggestedFlight
-                          ? `Suggested: ${row.suggestedFlight.flightNumber} · Same date and route · ${(row.suggestedFlight.statusPoints ?? 0).toLocaleString()} → ${row.points.toLocaleString()} SP`
-                          : row.kind === 'flight'
-                          ? row.change ? `Flight SP: ${row.trackerPoints.toLocaleString()} → ${row.points.toLocaleString()}` : `${row.points.toLocaleString()} Alaska SP · Choose a tracker flight`
-                          : `Add ${row.points.toLocaleString()} miscellaneous SP`}</span>
-                      </span>
-                    </label>
-                    {row.canChooseFlight && available.length > 0 && (
-                      <OtherFlightPicker row={row} value={row.chosen?.id} disabled={saving}
-                        flights={available.filter(flight => flight.id === row.chosen?.id ||
-                          !selectedRows.some(other => other.id !== row.id && other.change.activity?.id === flight.id))}
-                        onChange={id => {
-                          setManualChoices(current => ({ ...current, [row.id]: id }))
-                          setSelected(current => ({ ...current, [row.id]: !!id }))
-                        }} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {duplicateSelection && <p role="alert" className="mb-2 text-xs text-red-700">Choose each tracker flight only once.</p>}
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-slate-50 p-3">
+              <div className="text-xs text-slate-600" aria-live="polite">
+                <p>{selectedRows.length ? `${countLabel(selectedRows.length, 'change')} selected · ${difference >= 0 ? '+' : ''}${difference.toLocaleString()} SP` : 'Select flight or miscellaneous changes to apply.'}</p>
+                {selectedRows.length > 0 && (demo || backup) && (
+                  <p>{demo ? 'Demo changes reset on reload.' : 'Applying replaces the previous Alaska CSV backup.'}</p>
+                )}
+                {duplicateSelection && <p className="text-red-700" role="alert">Choose each tracker flight only once.</p>}
+              </div>
               <button type="button" disabled={saving || duplicateSelection || !selectedRows.length || backup === undefined} onClick={() => save()}
-                className="rounded-xl bg-alaska-blue px-4 py-2 text-white disabled:opacity-40">
-                {saving ? 'Saving…' : `Apply ${selectedRows.length} changes · ${difference >= 0 ? '+' : ''}${difference.toLocaleString()} SP`}
+                className="rounded-lg bg-alaska-blue px-3 py-2 text-sm font-medium text-white disabled:opacity-40">
+                {saving ? 'Saving…' : 'Apply selected changes'}
               </button>
-            </section>
+            </div>
           )}
-          {comparison.cardRows.length > 0 && (
-            <section aria-label="Card spend comparison">
-              <h3 className="text-sm font-semibold text-slate-800">Card spend comparison</h3>
-              <p className="mt-1 text-xs text-slate-500">Uses the tracker’s saved posting dates. Unused spend and refunds carry into the next month.</p>
-              <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
-                {comparison.cardRows.map(row => (
-                  <li key={row.id} className="p-3">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="text-sm font-medium text-slate-800">{row.date}</span>
-                      <span className={`text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700'
-                        : ['N/A', 'No Alaska credit in CSV'].includes(row.result) ? 'text-slate-600' : 'text-amber-700'}`}>
-                        {row.result === 'No Alaska credit in CSV' && statusTotals?.cardEnd && row.date > statusTotals.cardEnd
-                          ? 'Pending' : row.result}
-                      </span>
-                    </div>
-                    <PointComparison alaska={row.points} tracker={row.trackerPoints} />
-                    {(row.cardMonth || row.result !== 'Match') && (
-                      <ReviewCardSpend row={row} activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {comparison.rows.length === 0 && comparison.cardRows.length === 0 && <p className="text-sm text-slate-600">No activity in this export could be compared.</p>}
-          {comparison.rows.some(row => row.kind !== 'card') && (
-            <ul className="divide-y divide-slate-100 rounded-xl border border-slate-100">
-              {comparison.rows.filter(row => row.kind !== 'card').map(row => (
-                <li key={row.id} className="p-3">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <span className="min-w-0 break-words text-sm font-medium text-slate-800">{row.label}</span>
-                    <span className={`shrink-0 text-xs font-semibold ${row.result === 'Match' ? 'text-emerald-700' : 'text-amber-700'}`}>{row.result}</span>
-                  </div>
-                  <p className="text-xs text-slate-500">{row.date} · {row.status}{row.trackerDate && row.trackerDate !== row.date && ` · Tracker date ${row.trackerDate}`}</p>
-                  <PointComparison alaska={row.points} tracker={row.trackerPoints} />
-                </li>
-              ))}
-            </ul>
-          )}
-          {comparison.trackerOnly.length > 0 && (
-            <div>
-              <h3 className="text-sm font-semibold text-slate-800">Tracker flights without a confirmed match</h3>
-              <ul className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-100">
-                {comparison.trackerOnly.map(flight => (
-                  <li key={flight.id} className="p-3">
-                    <p className="text-sm text-slate-800">{flight.flightNumber} · {flight.origin} → {flight.destination}</p>
-                    <p className="text-xs text-slate-500">{flight.date}</p>
-                    <PointComparison tracker={flight.statusPoints} />
-                  </li>
-                ))}
-              </ul>
+
+          <ReviewSection title="Card Spend" status={cardMonthCount ? `${countLabel(cardMonthCount, 'month')} to review`
+            : cardRows.some(row => row.result === 'Match') ? 'Compared months match'
+            : pendingMonths.length ? 'Waiting for monthly credits' : 'No monthly credits to compare'}>
+            {cardReviewRows.length > 0 && (
+              <>
+                <p className="text-xs text-slate-600">Compare flagged months with your bank statements. You can import a missing statement or correct a posting date using the date shown by your bank.</p>
+                <CardMonthRows rows={cardReviewRows} activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
+              </>
+            )}
+            {pendingMonths.length > 0 && (
+              <details className="text-xs text-slate-600">
+                <summary className="cursor-pointer font-medium">Pending · {countLabel(pendingMonths.length, 'month')}</summary>
+                <p className="mt-2">These months are past the latest card credit in this CSV. Upload a newer CSV once Alaska posts the credits.</p>
+                <CardMonthRows rows={pendingMonths} pending activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
+              </details>
+            )}
+            {bonusRows.length > 0 && (
+              <div className="space-y-1 border-t border-slate-100 pt-2">
+                <h4 className="text-xs font-semibold text-slate-800">Card bonuses</h4>
+                <p className="text-xs text-slate-600">Check these anniversary credits against your entries in Card Spend.</p>
+                <ul className="divide-y divide-slate-100">{bonusRows.map(row => <ActivityRow key={row.id} row={row} />)}</ul>
+              </div>
+            )}
+          </ReviewSection>
+
+          <details className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-600">
+            <summary className="cursor-pointer font-medium text-slate-800">View details</summary>
+            <div className="mt-3 space-y-3">
+              {statusTotals && <StatusTotals report={scopedReport} comparison={statusTotals} />}
+              {cardRows.some(row => ['Match', 'N/A'].includes(row.result)) && (
+                <details className="text-xs text-slate-600">
+                  <summary className="cursor-pointer font-medium">Compared card months</summary>
+                  <p className="mt-2">Uses saved posting dates. Unused spend and refunds carry into the next month.</p>
+                  <CardMonthRows rows={cardRows.filter(row => ['Match', 'N/A'].includes(row.result))} activities={activities} />
+                </details>
+              )}
+              {matches.length > 0 && (
+                <details className="text-xs text-slate-600">
+                  <summary className="cursor-pointer font-medium">Matched activity · {matches.length}</summary>
+                  <ul className="mt-1 divide-y divide-slate-100">{matches.map(row => <ActivityRow key={row.id} row={row} />)}</ul>
+                </details>
+              )}
+            </div>
+          </details>
+          {onClose && reviewCounts.length === 0 && (
+            <div className="flex justify-end">
+              <button type="button" onClick={onClose} className="rounded-lg bg-alaska-blue px-4 py-2 text-sm font-medium text-white">Done</button>
             </div>
           )}
         </div>

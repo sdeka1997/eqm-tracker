@@ -597,6 +597,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                     onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                     onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')}
                     onCorrectDate={correctCardPostingDate}
+                    onClose={() => setModal(null)}
                     onImportStatements={demo ? undefined : () => { setStatementImportSource('reconciliation'); setModal('card-review') }} />
                 </div>
               )}

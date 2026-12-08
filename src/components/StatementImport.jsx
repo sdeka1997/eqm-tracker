@@ -4,9 +4,10 @@ import ImportInstructions from './ImportInstructions'
 import FileUpload from './FileUpload'
 import { getCardMonths } from '../utils/calculations'
 import { readBankOfAmericaStatement } from '../utils/bankOfAmericaStatement'
-import { activeStatementLedger, planStatementImport, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
+import { activeStatementLedger, groupSavedStatements, planStatementImport, statementPeriodType, statementReviewKey } from '../utils/statementCoverage'
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const statementDates = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
 
 function netSpend(rows) {
   return rows.reduce((sum, row) => sum + (row.excludedFromCardPoints || row.statementDuplicate ? 0 : Math.round(row.amount * 100)), 0) / 100
@@ -24,6 +25,8 @@ export default function StatementImport({ records, year, onSave, onRemove, onLeg
   const [notice, setNotice] = useState('')
 
   const saved = records.filter(record => record.type === statementPeriodType)
+  const cards = groupSavedStatements(saved)
+  const gapCount = cards.reduce((count, card) => count + card.gapCount, 0)
   useEffect(() => {
     if (removal && !records.some(record => record.id === removal.id)) setRemoval(null)
   }, [records, removal])
@@ -177,36 +180,48 @@ export default function StatementImport({ records, year, onSave, onRemove, onLeg
       )}
       {saved.length > 0 && (
         <details className="border-t border-slate-200 pt-3 text-xs text-slate-600">
-          <summary className="cursor-pointer">Saved statements · {saved.length}</summary>
-          <ul className="mt-2 space-y-1">
-            {saved.map(period => (
-              <li key={period.id}>
-                <div className="flex items-center justify-between gap-2">
-                  <span>Card ending in {period.accountLast4} · {period.start} to {period.end}</span>
-                  <button type="button" disabled={saving || reading || Boolean(removal)}
-                    onClick={() => { setRemoval(period); setError(''); setNotice('') }}
-                    aria-label={`Remove statement for card ${period.accountLast4}, ${period.start} to ${period.end}`}
-                    title="Remove statement"
-                    className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-lg text-slate-500 hover:bg-slate-50 hover:text-red-600 disabled:opacity-40">
-                    <span aria-hidden="true">×</span>
-                  </button>
+          <summary className="cursor-pointer">Saved statements · {saved.length} uploaded · {gapCount === 0 ? 'No gaps' : `${gapCount} ${gapCount === 1 ? 'gap' : 'gaps'}`}</summary>
+          <div className="mt-3 space-y-3">
+            {cards.map(({ key, last4, entries, latestEnd }) => (
+              <section key={key} className="rounded-lg border border-slate-200 px-3 py-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 py-1">
+                  <h3 className="font-semibold text-slate-800">Card ending in {last4}</h3>
+                  <p className="text-slate-500">Latest statement ends {statementDates.format(new Date(latestEnd))}</p>
                 </div>
-                {removal?.id === period.id && (
-                  <div className="mb-2 space-y-2 rounded-lg bg-slate-50 p-2">
-                    <p>Remove this statement? Earlier bank transactions for these dates will count again if available.</p>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button type="button" disabled={saving} onClick={() => setRemoval(null)}
-                        className="font-medium text-slate-600 hover:underline disabled:opacity-40">Cancel</button>
-                      <button type="button" disabled={saving} onClick={remove}
-                        className="font-semibold text-red-700 hover:underline disabled:opacity-40">
-                        {saving ? 'Removing…' : 'Remove statement'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </li>
+                <ul className="divide-y divide-slate-100">
+                  {entries.map(({ start, end, period }) => (
+                    <li key={period?.id ?? start} className="py-0.5">
+                      <div className="flex min-h-7 items-center justify-between gap-2">
+                        <span>{statementDates.formatRange(new Date(start), new Date(end))}</span>
+                        {period ? (
+                          <button type="button" disabled={saving || reading || Boolean(removal)}
+                            onClick={() => { setRemoval(period); setError(''); setNotice('') }}
+                            aria-label={`Remove statement for card ${last4}, ${start} to ${end}`}
+                            title="Remove statement"
+                            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-lg text-slate-500 hover:bg-slate-50 hover:text-red-600 disabled:opacity-40">
+                            <span aria-hidden="true">×</span>
+                          </button>
+                        ) : <span className="shrink-0 font-medium text-amber-800">Missing coverage</span>}
+                      </div>
+                      {period && removal?.id === period.id && (
+                        <div className="mb-2 space-y-2 rounded-lg bg-slate-50 p-2">
+                          <p>Remove this statement? Earlier bank transactions for these dates will count again if available.</p>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <button type="button" disabled={saving} onClick={() => setRemoval(null)}
+                              className="font-medium text-slate-600 hover:underline disabled:opacity-40">Cancel</button>
+                            <button type="button" disabled={saving} onClick={remove}
+                              className="font-semibold text-red-700 hover:underline disabled:opacity-40">
+                              {saving ? 'Removing…' : 'Remove statement'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         </details>
       )}
       {!saved.length && !files.length && onLegacyReview && (

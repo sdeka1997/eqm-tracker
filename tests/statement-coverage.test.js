@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { getCardMonths, getStatusBreakdown } from '../src/utils/calculations.js'
-import { activeStatementLedger, archivedPlannedPurchases, canRestorePlaidPostingDate, confirmedCardFields, coveredPlaidDate, knownAssignmentCards, planStatementImport, statementReviewKey,
+import { activeStatementLedger, archivedPlannedPurchases, canRestorePlaidPostingDate, confirmedCardFields, coveredPlaidDate, groupSavedStatements, knownAssignmentCards, planStatementImport, statementReviewKey,
   unassignedBankImports } from '../src/utils/statementCoverage.js'
 
 const row = { date: '2026-01-26', purchaseDate: '2026-01-24', notes: 'Corner shop', amount: 10, excludedFromCardPoints: false }
 const statement = { accountKey: 'bank-a', accountLast4: '1234', start: '2025-12-27', end: '2026-01-26', fingerprint: 'original', rows: [row] }
 const estimate = { ...row, id: 'plaid', type: 'card_spend', source: 'plaid', cardLast4: '1234', plaidAccountId: 'plaid-a' }
+
+test('saved statement gaps use inclusive dates and each card’s own coverage', () => {
+  const february = { ...statement, start: '2026-01-27', end: '2026-02-26' }
+  const april = { ...statement, start: '2026-03-27', end: '2026-04-26' }
+  const marchOtherCard = { ...statement, accountKey: 'bank-b', accountLast4: '5678', start: '2026-02-27', end: '2026-03-26' }
+  const [first, second] = groupSavedStatements([april, marchOtherCard, statement, february])
+
+  assert.equal(first.latestEnd, '2026-04-26')
+  assert.equal(first.gapCount, 1)
+  assert.deepEqual(first.entries.map(entry => entry.period || entry), [
+    april, { start: '2026-02-27', end: '2026-03-26' }, february, statement,
+  ])
+  assert.equal(second.gapCount, 0)
+  assert.deepEqual(second.entries.map(entry => entry.period), [marchOtherCard])
+})
 
 test('card assignments offer known bank cards and reuse the account verified by the uploaded statement', () => {
   const manual = { ...row, type: 'card_spend', cardLast4: '5678' }
