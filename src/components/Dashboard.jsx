@@ -62,11 +62,11 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
   const needsEarlierCredits = activities.some(activity => isFlight(activity) && !isManualFlight(activity)
     && !activity.alaskaFlightKey && activity.statusPoints !== activity.distanceMiles && canUseCreditedMiles(activity, earningMethod))
   const alaskaAudit = useAlaskaAudit(user.uid, year, needsEarlierCredits || modal === 'reconciliation' || statementImportSource === 'reconciliation')
-  const creditedFlightIds = useMemo(() => {
-    if (!needsEarlierCredits || !alaskaAudit.report) return new Set()
-    return new Set(compareAlaskaActivity(alaskaAudit.report, allActivities).rows
+  const creditedFlightKeys = useMemo(() => {
+    if (!needsEarlierCredits || !alaskaAudit.report) return new Map()
+    return new Map(compareAlaskaActivity(alaskaAudit.report, allActivities).rows
       .filter(row => row.trackerFlightId && row.result === 'Match' && row.status.toLowerCase() === 'credited')
-      .map(row => row.trackerFlightId))
+      .map(row => [row.trackerFlightId, row.key]))
   }, [needsEarlierCredits, alaskaAudit.report, allActivities])
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
   const statementPeriods = useMemo(() => records.filter(record => record.type === statementPeriodType), [records])
@@ -255,13 +255,15 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
           || Object.entries(replacement).some(([field, expected]) => field !== 'id' && (saved[field] ?? null) !== expected)) {
           throw new Error('The saved flight changed. Review the itinerary again before replacing it.')
         }
-        transaction.update(target, data)
+        transaction.update(target, {
+          ...data, ...(saved.statusPointsSource === 'manual' && { statusPoints: saved.statusPoints }),
+        })
         transaction.delete(pendingRef)
       })
     } else if (manual) {
       await updateActivity(manual.id, {
         ...data,
-        ...(manual.alaskaFlightKey ? { statusPoints: manual.statusPoints } : {}),
+        ...(manual.alaskaFlightKey || manual.statusPointsSource === 'manual' ? { statusPoints: manual.statusPoints } : {}),
         plannedAs: projectionSnapshot(manual),
         manuallyFlown: false,
       })
@@ -522,7 +524,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                 <ActivityLog
                   activities={activities}
                   earningMethod={earningMethod}
-                  creditedFlightIds={creditedFlightIds}
+                  creditedFlightKeys={creditedFlightKeys}
                   onAdd={addActivity}
                   onDelete={removeActivity}
                   onUpdate={updateActivity}

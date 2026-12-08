@@ -331,7 +331,7 @@ export function useActivities(uid, year) {
         }
         const unchanged = activity.type === 'card_spend' ? sameReviewedCard(saved, activity)
           : saved && ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus',
-            'importedFrom', 'manuallyFlown', 'alaskaFlightKey', 'alaskaActivityKey', 'description']
+            'importedFrom', 'manuallyFlown', 'alaskaFlightKey', 'alaskaActivityKey', 'statusPointsSource', 'description']
             .every(field => saved[field] === activity[field])
         if (!unchanged
           || (activity.type === 'card_spend' && data.excludedFromCardPoints && !data.statementMatchKey && saved.plannedAs)) {
@@ -423,10 +423,23 @@ export function useActivities(uid, year) {
     })
   }
 
-  async function updateActivity(id, data) {
+  async function updateActivity(id, data, reviewedFlight) {
     if (statementEntryId(id)) throw new Error('Verified statement dates and amounts are set by the PDF.')
-    if (isDemoUid(uid)) return demoDb.update('activities', id, { ...data, ...yearOf(data) })
-    await updateDoc(doc(db, 'users', uid, 'activities', id), { ...data, ...yearOf(data) })
+    const changes = { ...data, ...yearOf(data) }
+    if (isDemoUid(uid)) return demoDb.update('activities', id, changes)
+    const ref = doc(db, 'users', uid, 'activities', id)
+    if (reviewedFlight && (Object.hasOwn(data, 'statusPoints') || Object.hasOwn(data, 'date') || Object.hasOwn(data, 'alaskaFlightKey'))) {
+      return runTransaction(db, async transaction => {
+        const saved = (await transaction.get(ref)).data()
+        const reviewedFields = ['type', 'date', 'flightNumber', 'origin', 'destination', 'bookingType', 'fareOption', 'manuallyFlown',
+          'statusPoints', 'statusPointsSource', 'alaskaFlightKey']
+        if (!saved || reviewedFields.some(field => saved[field] !== reviewedFlight[field])) {
+          throw new Error('This flight changed while you were editing. Reopen it and try again.')
+        }
+        transaction.update(ref, changes)
+      })
+    }
+    await updateDoc(ref, changes)
   }
 
   async function correctCardPostingDate(activity, date, { excludedFromCardPoints, plaidMatch } = {}) {

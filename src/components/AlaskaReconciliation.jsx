@@ -2,7 +2,7 @@ import ImportInstructions from './ImportInstructions'
 import FileUpload from './FileUpload'
 import ReviewCardSpend from './ReviewCardSpend'
 import { Children, useState } from 'react'
-import { compareAlaskaActivity, compareStatusTotals } from '../utils/alaskaReconciliation'
+import { alaskaFlightCorrection, compareAlaskaActivity, compareStatusTotals } from '../utils/alaskaReconciliation'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -369,7 +369,7 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
   const available = comparison?.manualFlightOptions || []
   const reviewRows = (comparison?.rows || []).filter(row => row.result !== 'Match' && row.kind !== 'card').map(row => {
     const chosen = row.canChooseFlight ? available.find(flight => flight.id === manualChoices[row.id]) : undefined
-    const change = chosen ? { activity: chosen, data: { statusPoints: row.points, alaskaFlightKey: row.key } } : row.change
+    const change = chosen ? alaskaFlightCorrection(chosen, row) : row.change
     return { ...row, chosen, change }
   })
   const actionRows = reviewRows.filter(row => row.change || row.canChooseFlight && available.length)

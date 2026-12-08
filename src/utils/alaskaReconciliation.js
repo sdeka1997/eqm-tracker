@@ -192,6 +192,14 @@ function flightDayRoute(key) {
   return `${date}|${origin}|${destination}`
 }
 
+export function alaskaFlightCorrection(flight, row) {
+  return {
+    activity: flight,
+    data: { statusPoints: row.points, alaskaFlightKey: row.key,
+      ...(flight.statusPointsSource === 'manual' && { statusPointsSource: null }) },
+  }
+}
+
 export function compareAlaskaActivity(report, activities, { today = getToday() } = {}) {
   const years = new Set([Number(report.start.slice(0, 4)), Number(report.end.slice(0, 4))])
   const charges = activities.filter(item => item.type === 'card_spend' && item.date && item.date <= today)
@@ -289,11 +297,8 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     const positiveCredit = row.date <= today && row.status.toLowerCase() === 'credited' && row.points > 0
     const canChooseFlight = positiveCredit && !!row.key && !flight && !duplicate
     if (positiveCredit) {
-      if (flight && trackerPoints !== row.points) change = {
-        activity: flight,
-        data: { statusPoints: row.points, alaskaFlightKey: row.key },
-      }
-      if (suggestedFlight) change = { activity: suggestedFlight, data: { statusPoints: row.points, alaskaFlightKey: row.key } }
+      if (flight && trackerPoints !== row.points) change = alaskaFlightCorrection(flight, row)
+      if (suggestedFlight) change = alaskaFlightCorrection(suggestedFlight, row)
       if (existingMisc && trackerPoints !== row.points && miscCounts.get(key) === 1) {
         change = { activity: existingMisc, data: { statusPoints: row.points, alaskaActivityKey: key } }
       }

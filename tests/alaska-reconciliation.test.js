@@ -11,6 +11,12 @@ test('an exact Alaska correction records the match and keeps its route distance'
   const [row] = compareAlaskaActivity(report, [flight], { today: '2026-12-08' }).rows
   assert.equal(row.trackerFlightId, flight.id)
   assert.deepEqual(row.change.data, { statusPoints: 3682, alaskaFlightKey: report.rows[0].key })
+  const manual = { ...flight, statusPoints: 3680, statusPointsSource: 'manual' }
+  const [manualReview] = compareAlaskaActivity(report, [manual], { today: '2026-12-08' }).rows
+  assert.deepEqual(manualReview.change.data, { ...row.change.data, statusPointsSource: null })
+  const [sameCredit] = compareAlaskaActivity(report, [{ ...manual, statusPoints: 3682 }], { today: '2026-12-08' }).rows
+  assert.equal(sameCredit.result, 'Match')
+  assert.equal(sameCredit.change, null)
   assert.equal(canUseCreditedMiles({ ...flight, ...row.change.data }, 'distance'), true)
   assert.equal(canUseCreditedMiles({ ...flight, statusPoints: 500 }, 'distance'), false)
   assert.equal(canUseCreditedMiles({ ...flight, bookingType: 'partner_direct', fareOption: 'business' }, 'distance'), false)
