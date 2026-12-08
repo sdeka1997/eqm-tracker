@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { collection, doc, documentId, onSnapshot, query, runTransaction, serverTimestamp, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import { demoDb, isDemoUid, subscribeDemo } from '../demo/demoStore'
-import { alaskaAuditReport, mergeAlaskaMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../utils/alaskaAudit'
+import { alaskaAuditReport, mergeAlaskaMonth, removeAlaskaFileFromMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../utils/alaskaAudit'
 import { parseAlaskaActivity } from '../utils/alaskaReconciliation'
 
 function assertMonthSize(month) {
@@ -69,10 +69,10 @@ export function useAlaskaAudit(uid, year) {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(contents))
     const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
     const years = [...new Set(parts.map(([month]) => Number(month.slice(0, 4))))]
-    const file = { fileName, start: report.start, end: report.end, years }
+    const file = { fileName, start: report.start, end: report.end, years, removable: true }
     const merge = saved => {
       const next = parts.map(([month, incoming], index) => {
-        const result = mergeAlaskaMonth(month, saved[index], incoming)
+        const result = mergeAlaskaMonth(month, saved[index], incoming, id)
         assertMonthSize(result.data)
         return result
       })
@@ -109,6 +109,45 @@ export function useAlaskaAudit(uid, year) {
     })
   }
 
+  async function removeExport(file) {
+    const monthIds = [...splitAlaskaExport({ start: file.start, end: file.end, rows: [] }).keys()]
+    const assertSameUpload = (stored, uploadedAt) => {
+      if (!stored?.removable) throw new Error('The activity from this CSV cannot be separated from earlier uploads.')
+      if (uploadedAt !== file.uploadedAt) throw new Error('This CSV was uploaded again. Review the saved uploads and try again.')
+    }
+    if (demo) {
+      demoDb.updateAlaskaAudit((saved, files) => {
+        assertSameUpload(files[file.id], files[file.id]?.uploadedAt)
+        const alaskaAuditFiles = { ...files }
+        delete alaskaAuditFiles[file.id]
+        const alaskaAuditMonths = { ...saved }
+        for (const month of monthIds) {
+          const next = removeAlaskaFileFromMonth(saved[month], file.id)
+          if (next) alaskaAuditMonths[month] = next
+          else delete alaskaAuditMonths[month]
+        }
+        return { alaskaAuditMonths, alaskaAuditFiles }
+      })
+      return
+    }
+
+    const fileRef = doc(db, 'users', uid, 'alaskaAuditFiles', file.id)
+    const refs = monthIds.map(month => doc(months, month))
+    await runTransaction(db, async transaction => {
+      const stored = (await transaction.get(fileRef)).data()
+      assertSameUpload(stored, stored?.uploadedAt?.toMillis())
+      const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)))
+      snapshots.forEach((snapshot, index) => {
+        const next = removeAlaskaFileFromMonth(snapshot.data(), file.id)
+        if (next) {
+          assertMonthSize(next)
+          transaction.set(refs[index], next)
+        } else transaction.delete(refs[index])
+      })
+      transaction.delete(fileRef)
+    })
+  }
+
   async function resolveOverlap(conflict, choice, expectedRow) {
     const month = conflict.incoming.date.slice(0, 7)
     const update = saved => {
@@ -133,6 +172,6 @@ export function useAlaskaAudit(uid, year) {
     report: current?.report, error: current?.error, loading: !current,
     files: currentHistory?.files, historyError: currentHistory?.error,
     retry: () => setLoadAttempt(attempt => attempt + 1),
-    importExport, resolveOverlap,
+    importExport, removeExport, resolveOverlap,
   }
 }

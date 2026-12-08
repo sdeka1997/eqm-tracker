@@ -58,13 +58,22 @@ function byIdentity(rows) {
 }
 
 function replacement(saved, incoming) {
-  const previousPoints = [...new Set([...(saved.previousPoints || []), saved.points])].filter(points => points !== incoming.points)
-  const previousSignatures = [...new Set([...(saved.previousSignatures || []), signature(saved)])]
+  const { id, previousVersions = [], previousPoints: oldPoints = [], previousSignatures: oldSignatures = [], ...previous } = saved
+  const previousPoints = [...new Set([...oldPoints, saved.points])].filter(points => points !== incoming.points)
+  const previousSignatures = [...new Set([...oldSignatures, signature(saved)])]
     .filter(previous => previous !== signature(incoming))
-  return { ...incoming, id: saved.id, previousPoints, previousSignatures }
+  return { ...incoming, id, previousPoints, previousSignatures, previousVersions: [...previousVersions, previous] }
 }
 
-export function mergeAlaskaMonth(month, saved, incoming) {
+function recordSource(row, fileId, existing = false) {
+  if (!fileId || row.fileIds?.includes(fileId)) return row
+  return {
+    ...row, fileIds: [...(row.fileIds || []), fileId],
+    ...(existing && !row.fileIds && { fromEarlierUploads: true }),
+  }
+}
+
+export function mergeAlaskaMonth(month, saved, incoming, fileId) {
   const ranges = mergeAlaskaRanges([...(saved?.ranges || []), { start: incoming.start, end: incoming.end }])
   const rows = new Map((saved?.rows || []).map(row => [row.id, row]))
   const savedGroups = byIdentity(rows.values())
@@ -84,9 +93,20 @@ export function mergeAlaskaMonth(month, saved, incoming) {
       const same = [...available].find(existing => signature(existing) === exact)
       if (same) {
         available.delete(same)
+        rows.set(same.id, recordSource(same, fileId, true))
         continue
       }
-      if (savedGroup.length === 1 && incomingGroup.length === 1 && savedGroup[0].previousSignatures?.includes(exact)) continue
+      if (savedGroup.length === 1 && incomingGroup.length === 1 && savedGroup[0].previousSignatures?.includes(exact)) {
+        if (fileId) {
+          const [original] = savedGroup
+          const versions = original.previousVersions || []
+          const earlier = versions.find(version => signature(version) === exact)
+          const previousVersions = earlier ? versions.map(version => version === earlier ? recordSource(version, fileId, true) : version)
+            : [...versions, recordSource(row, fileId)]
+          rows.set(original.id, { ...original, previousVersions })
+        }
+        continue
+      }
       const skipped = keptCopies.get(exact) || 0
       if (skipped < dismissed.filter(value => value === exact).length) {
         keptCopies.set(exact, skipped + 1)
@@ -102,7 +122,7 @@ export function mergeAlaskaMonth(month, saved, incoming) {
       && savedGroup.length === 1 && incomingGroup.length === 1 && candidates.length === 1
     if (canReplace) {
       const [original] = candidates
-      rows.set(original.id, replacement(original, row))
+      rows.set(original.id, replacement(original, recordSource(row, fileId)))
       updated++
       continue
     }
@@ -111,19 +131,59 @@ export function mergeAlaskaMonth(month, saved, incoming) {
     for (const newRow of additions) {
       const pendingIndex = pending.findIndex(conflict => signature(conflict.incoming) === signature(newRow))
       const existing = pendingIndex >= 0 ? pending.splice(pendingIndex, 1)[0] : null
+      const observed = existing ? recordSource(existing.incoming, fileId, true) : recordSource(newRow, fileId)
       if (candidates.length) {
         const id = existing?.id || `${month}-${nextId++}`
-        conflicts.set(id, { id, incoming: newRow, candidates: candidates.map(candidate => candidate.id) })
+        conflicts.set(id, { id, incoming: observed, candidates: candidates.map(candidate => candidate.id) })
       } else {
         if (existing) conflicts.delete(existing.id)
         const id = existing?.id || `${month}-${nextId++}`
-        rows.set(id, { ...newRow, id })
+        rows.set(id, { ...observed, id })
         added++
       }
     }
   }
 
-  return { data: { ranges, rows: [...rows.values()], conflicts: [...conflicts.values()], dismissed, nextId }, added, updated }
+  const coverage = fileId ? {
+    earlierRanges: saved?.earlierRanges ?? saved?.ranges ?? [],
+    fileRanges: { ...saved?.fileRanges, [fileId]: { start: incoming.start, end: incoming.end } },
+  } : {}
+  return { data: { ranges, rows: [...rows.values()], conflicts: [...conflicts.values()], dismissed, nextId, ...coverage }, added, updated }
+}
+
+function removeSource(row, fileId) {
+  if (!row.fileIds?.includes(fileId)) return row
+  const fileIds = row.fileIds.filter(id => id !== fileId)
+  return fileIds.length || row.fromEarlierUploads ? { ...row, fileIds } : null
+}
+
+export function removeAlaskaFileFromMonth(saved, fileId) {
+  if (!saved?.fileRanges?.[fileId]) throw new Error('This CSV’s activity could not be separated. No changes were saved.')
+  const fileRanges = { ...saved.fileRanges }
+  delete fileRanges[fileId]
+  const ranges = mergeAlaskaRanges([...saved.earlierRanges, ...Object.values(fileRanges)])
+  if (!ranges.length) return null
+
+  const rows = saved.rows.flatMap(row => {
+    const { previousVersions = [], ...current } = row
+    const versions = previousVersions.map(version => removeSource(version, fileId)).filter(Boolean)
+    const remaining = removeSource(current, fileId)
+    if (remaining) return [{ ...remaining, ...(row.previousVersions && { previousVersions: versions }) }]
+    const fallback = versions.pop()
+    if (!fallback) return []
+    return [{ ...fallback, id: row.id, previousVersions: versions, previousSignatures: versions.map(signature),
+      previousPoints: [...new Set([...(row.previousPoints || []), row.points])].filter(points => points !== fallback.points) }]
+  })
+  const rowIds = new Set(rows.map(row => row.id))
+  const conflicts = saved.conflicts.flatMap(conflict => {
+    const incoming = removeSource(conflict.incoming, fileId)
+    if (!incoming) return []
+    const candidates = conflict.candidates.filter(id => rowIds.has(id))
+    if (candidates.length) return [{ ...conflict, incoming, candidates }]
+    rows.push({ ...incoming, id: conflict.id })
+    return []
+  })
+  return { ...saved, ranges, fileRanges, rows, conflicts }
 }
 
 export function resolveAlaskaOverlap(saved, id, choice, expected, expectedRow) {

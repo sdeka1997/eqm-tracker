@@ -238,7 +238,7 @@ function OverlapReview({ report, disabled, onResolve }) {
   )
 }
 
-function SavedCSVs({ files, error, onRetry }) {
+function SavedCSVs({ files, error, onRetry, removal, busy, onChoose, onCancel, onRemove }) {
   return (
     <details className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-600">
       <summary className="cursor-pointer font-medium text-slate-800">
@@ -253,12 +253,33 @@ function SavedCSVs({ files, error, onRetry }) {
           <p className="mt-2">Dates run from the first to the last activity in each CSV.</p>
           <ul className="mt-1 divide-y divide-slate-100">
             {[...files].sort((a, b) => (b.uploadedAt ?? 0) - (a.uploadedAt ?? 0)).map(file => (
-              <li key={file.id} className="space-y-1 py-2">
-                <p className="break-words font-medium text-slate-800">{file.fileName}</p>
-                <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
-                  <span>{csvDates.formatRange(new Date(file.start), new Date(file.end))}</span>
-                  {file.uploadedAt != null && <span>Uploaded {uploadTime.format(file.uploadedAt)}</span>}
+              <li key={file.id} className="space-y-2 py-2">
+                <div className="flex items-start gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="break-words font-medium text-slate-800">{file.fileName}</p>
+                    <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+                      <span>{csvDates.formatRange(new Date(file.start), new Date(file.end))}</span>
+                      {file.uploadedAt != null && <span>Uploaded {uploadTime.format(file.uploadedAt)}</span>}
+                    </div>
+                    {!file.removable && <p>Activity from this earlier upload was merged without a file link.</p>}
+                  </div>
+                  {file.removable && (
+                    <button type="button" disabled={busy || Boolean(removal)} onClick={() => onChoose(file)}
+                      aria-label={`Remove ${file.fileName}`} title="Remove CSV"
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-lg text-slate-500 hover:bg-slate-50 hover:text-red-600 disabled:opacity-40">×</button>
+                  )}
                 </div>
+                {removal?.id === file.id && (
+                  <div className="space-y-2 rounded-lg bg-slate-50 p-2">
+                    <p>Remove this CSV and the activity it alone supplied to the audit?</p>
+                    <div className="flex flex-wrap gap-3">
+                      <button type="button" disabled={busy} onClick={onCancel} className="font-medium hover:underline disabled:opacity-40">Cancel</button>
+                      <button type="button" disabled={busy} onClick={onRemove} className="font-semibold text-red-700 hover:underline disabled:opacity-40">
+                        {busy ? 'Removing…' : 'Remove CSV'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -269,7 +290,7 @@ function SavedCSVs({ files, error, onRetry }) {
 }
 
 export default function AlaskaReconciliation({ uid, activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements, onClose }) {
-  const { report, files, historyError, error: loadError, loading, retry, importExport, resolveOverlap } = useAlaskaAudit(uid, year)
+  const { report, files, historyError, error: loadError, loading, retry, importExport, removeExport, resolveOverlap } = useAlaskaAudit(uid, year)
   const [error, setError] = useState('')
   const [reading, setReading] = useState(null)
   const [selected, setSelected] = useState({})
@@ -277,6 +298,8 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [restoreId, setRestoreId] = useState(null)
+  const [pendingRemoval, setPendingRemoval] = useState(null)
+  const removal = files?.some(file => file.id === pendingRemoval?.id && file.uploadedAt === pendingRemoval.uploadedAt) ? pendingRemoval : null
   async function readFile([file]) {
     setNotice('')
     setError('')
@@ -296,6 +319,23 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
       setError(err.message || 'The CSV could not be read.')
     } finally {
       setReading(null)
+    }
+  }
+
+  async function removeCSV() {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await removeExport(removal)
+      setPendingRemoval(null)
+      setSelected({})
+      setManualChoices({})
+      setNotice('CSV removed from the audit.')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -407,7 +447,7 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
           description="Alaska Points Activity CSV"
           busyLabel="Saving Alaska activity…"
           reading={Boolean(reading)}
-          disabled={saving}
+          disabled={saving || Boolean(removal)}
           compact={compactUpload}
           accept=".csv,text/csv"
           onFiles={readFile}
@@ -415,7 +455,11 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
       </div>}
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {report && (files || historyError) && <SavedCSVs files={files} error={historyError} onRetry={retry} />}
+      {(report || files?.length > 0) && (files || historyError) && (
+        <SavedCSVs files={files} error={historyError} onRetry={retry} removal={removal} busy={busy}
+          onChoose={file => { setPendingRemoval(file); setError(''); setNotice('') }}
+          onCancel={() => setPendingRemoval(null)} onRemove={removeCSV} />
+      )}
       {comparison && (
         <div className="space-y-4">
           <div className="space-y-1 rounded-xl bg-slate-50 p-3" role="status">

@@ -1,16 +1,59 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alaskaAuditReport, mergeAlaskaMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../src/utils/alaskaAudit.js'
+import { alaskaAuditReport, mergeAlaskaMonth, removeAlaskaFileFromMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../src/utils/alaskaAudit.js'
 import { compareAlaskaActivity, compareStatusTotals, parseAlaskaActivity } from '../src/utils/alaskaReconciliation.js'
 
 const header = 'Date,Activity,Status,Points,Bonus Points,Total Points,Status Points'
 const csv = (...rows) => parseAlaskaActivity([header, ...rows].join('\n'))
 
-function upload(months, report) {
+function upload(months, report, fileId) {
   for (const [month, incoming] of splitAlaskaExport(report)) {
-    months.set(month, mergeAlaskaMonth(month, months.get(month), incoming).data)
+    months.set(month, mergeAlaskaMonth(month, months.get(month), incoming, fileId).data)
   }
 }
+
+test('removing a file drops only its dates and credits, including individual copies', () => {
+  const months = new Map()
+  const first = '11/2/2026,SEA-LAX AS10,Credited,100,0,100,100'
+  const shared = '11/13/2026,POINTS.COM LYFT,Credited,2,0,2,10'
+  const last = '11/30/2026,ATMOS CARD 3182 STATUS POINTS,Credited,0,0,0,404'
+  upload(months, csv(first, shared, shared), 'initial')
+  upload(months, csv(shared, last), 'later')
+  const next = removeAlaskaFileFromMonth(months.get('2026-11'), 'initial')
+  assert.deepEqual(next.ranges, [{ start: '2026-11-13', end: '2026-11-30' }])
+  assert.deepEqual(next.rows.map(row => row.points), [10, 404])
+  assert.equal(removeAlaskaFileFromMonth(next, 'later'), null)
+})
+
+test('removing a corrected upload restores the points in another saved copy', () => {
+  const months = new Map()
+  const original = '12/2/2026,SEA-LAX AS10,Credited,100,0,100,100'
+  const correction = '12/2/2026,SEA-LAX AS10,Credited,100,0,100,150'
+  upload(months, csv(original), 'old')
+  upload(months, csv(correction), 'corrected')
+  upload(months, csv(original), 'other copy')
+  const corrected = months.get('2026-12')
+  const withoutOriginal = removeAlaskaFileFromMonth(corrected, 'old')
+  assert.deepEqual(withoutOriginal.rows.map(row => row.points), [150])
+  const restored = removeAlaskaFileFromMonth(withoutOriginal, 'corrected')
+  assert.deepEqual(restored.rows.map(row => row.points), [100])
+  assert.equal(restored.rows[0].id, corrected.rows[0].id)
+  assert.deepEqual(restored.rows[0].fileIds, ['other copy'])
+})
+
+test('file removal leaves earlier merged activity and prunes upload-specific overlaps', () => {
+  const months = new Map()
+  const earlier = '12/1/2026,POINTS.COM LYFT,Credited,2,0,2,10'
+  const alternative = '12/1/2026,POINTS.COM LYFT,Credited,2,0,2,20'
+  upload(months, csv(earlier))
+  upload(months, csv(alternative), 'recent')
+  const saved = months.get('2026-12')
+  assert.equal(saved.conflicts.length, 1)
+  const next = removeAlaskaFileFromMonth(saved, 'recent')
+  assert.deepEqual(next.rows.map(row => row.points), [10])
+  assert.deepEqual(next.conflicts, [])
+  assert.throws(() => removeAlaskaFileFromMonth(next, 'untracked'), /could not be separated/)
+})
 
 test('December extends a saved year and safely reuses overlapping rows across uploads', () => {
   const months = new Map()
