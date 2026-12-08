@@ -1,7 +1,7 @@
 import ImportInstructions from './ImportInstructions'
 import FileUpload from './FileUpload'
 import ReviewCardSpend from './ReviewCardSpend'
-import { useState } from 'react'
+import { Children, useState } from 'react'
 import { compareAlaskaActivity, compareStatusTotals, parseAlaskaActivity } from '../utils/alaskaReconciliation'
 
 function PointComparison({ alaska, tracker }) {
@@ -32,14 +32,13 @@ function PlaidEstimate({ estimate }) {
   )
 }
 
-function StatusTotals({ report, comparison }) {
+function StatusTotals({ comparison }) {
   const { end, cardEnd, groups, totals, plaidCompared, plaidLater } = comparison
   const visibleGroups = groups.filter(row => row.group !== 'bonus' || row.alaska !== 0 || row.current !== 0)
   const later = visibleGroups.filter(({ after }) => after !== 0)
   return (
     <section className="space-y-2 rounded-xl border border-slate-200 p-3 text-sm" aria-label="Compare status point totals">
       <h3 className="font-semibold text-slate-800">Status point totals</h3>
-      <p className="text-xs text-slate-600">CSV activity {report.start} to {end}. Card spend is compared through the latest monthly credit.</p>
       <table className="w-full text-right text-xs tabular-nums">
         <thead className="text-slate-600">
           <tr><th scope="col" className="text-left">Category</th><th scope="col">Alaska</th><th scope="col">Tracker</th><th scope="col">Gap</th></tr>
@@ -66,10 +65,17 @@ function StatusTotals({ report, comparison }) {
       {plaidCompared && plaidCompared.points !== 0 && (
         <dl className="text-xs"><PlaidEstimate estimate={plaidCompared} /></dl>
       )}
-      {(later.length > 0 || plaidLater.points !== 0) && (
-        <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700">
-          <p className="font-medium text-slate-800">Tracker estimates beyond the comparison</p>
-          <dl className="space-y-1">
+      <p className="text-xs font-medium text-slate-800">Dashboard estimate · {totals.current.toLocaleString()} SP</p>
+      {(later.length > 0 || plaidLater.points !== 0 || totals.before !== 0) && (
+        <details className="text-xs text-slate-600">
+          <summary className="cursor-pointer font-medium">Tracker estimate breakdown</summary>
+          <dl className="mt-2 space-y-1 rounded-lg bg-slate-50 p-2.5">
+            {totals.before !== 0 && (
+              <div className="flex justify-between gap-3">
+                <dt>Tracker before the CSV period</dt>
+                <dd className="shrink-0 tabular-nums">{totals.before.toLocaleString()} SP</dd>
+              </div>
+            )}
             {later.map(({ group, after }) => (
               <div key={group} className="flex justify-between gap-3">
                 <dt>{pointGroups[group]}{group === 'card' && !cardEnd ? '' : ` after ${group === 'card' ? cardEnd : end}`}</dt>
@@ -78,12 +84,8 @@ function StatusTotals({ report, comparison }) {
             ))}
             {plaidLater.points !== 0 && <div className="border-t border-slate-200 pt-1"><PlaidEstimate estimate={plaidLater} /></div>}
           </dl>
-        </div>
+        </details>
       )}
-      {totals.before !== 0 && (
-        <p className="text-xs text-slate-600">Tracker before the CSV period · {totals.before.toLocaleString()} SP</p>
-      )}
-      <p className="text-xs font-medium text-slate-800">Dashboard estimate · {totals.current.toLocaleString()} SP</p>
     </section>
   )
 }
@@ -119,15 +121,36 @@ function OtherFlightPicker({ row, flights, value, disabled, onChange }) {
 }
 
 function ReviewSection({ title, status, children }) {
+  const hasContent = Children.toArray(children).length > 0
+  const heading = (
+    <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <span className="text-sm font-semibold text-slate-800">{title}</span>
+      <span className="text-xs text-slate-600">{status}</span>
+    </span>
+  )
   return (
-    <section aria-label={title} className="space-y-2 rounded-xl border border-slate-200 p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
-        <p className="text-xs text-slate-600">{status}</p>
-      </div>
-      {children}
+    <section aria-label={title} className="rounded-xl border border-slate-200">
+      {hasContent ? (
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl p-3 focus-visible:outline-alaska-blue [&::-webkit-details-marker]:hidden">
+            <span aria-hidden="true" className="shrink-0 text-xs text-slate-500 group-open:rotate-90">▸</span>
+            {heading}
+          </summary>
+          <div className="space-y-2 border-t border-slate-100 px-3 py-2">{children}</div>
+        </details>
+      ) : <div className="flex p-3">{heading}</div>}
     </section>
   )
+}
+
+function MatchedActivity({ rows, label, collapsed }) {
+  const list = <ul className="divide-y divide-slate-100">{rows.map(row => <ActivityRow key={row.id} row={row} />)}</ul>
+  return collapsed ? (
+    <details className="text-xs text-slate-600">
+      <summary className="cursor-pointer font-medium">{label} · {rows.length}</summary>
+      {list}
+    </details>
+  ) : list
 }
 
 function ActivityRow({ row, children }) {
@@ -241,6 +264,16 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
     [cardMonthCount, 'card month'], [bonusRows.length, 'card bonus', 'card bonuses'],
   ].filter(([count]) => count > 0).map(args => countLabel(...args))
   const matches = comparison?.rows.filter(row => row.result === 'Match' && row.kind !== 'card') || []
+  const matchedFlights = matches.filter(row => row.kind === 'flight')
+  const matchedMisc = matches.filter(row => row.kind === 'other')
+  const matchedBonuses = matches.filter(row => row.kind === 'bonus')
+  const comparedMonths = cardRows.filter(row => ['Match', 'N/A'].includes(row.result))
+  const cardStatus = [
+    cardMonthCount ? `${countLabel(cardMonthCount, 'month')} to review`
+      : comparedMonths.some(row => row.result === 'Match') ? 'Compared months match' : 'No monthly credits to compare',
+    pendingMonths.length ? `${countLabel(pendingMonths.length, 'month')} pending` : null,
+    bonusRows.length ? `${countLabel(bonusRows.length, 'bonus', 'bonuses')} to review` : null,
+  ].filter(Boolean).join(' · ')
   const totalsDiffer = statusTotals?.groups.some(group => group.difference !== 0)
   const reviewTitle = reviewCounts.length ? `${reviewList.format(reviewCounts)} to review`
     : totalsDiffer ? 'Status point totals differ' : comparison?.totals.compared ? 'Nothing to fix' : 'No credits to compare'
@@ -306,14 +339,12 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
             {statusTotals?.totals.after > 0 && (
               <p className="text-xs text-slate-600">The dashboard includes {statusTotals.totals.after.toLocaleString()} SP beyond the comparison dates.</p>
             )}
-            {totalsDiffer && !reviewCounts.length && (
-              <p className="text-xs text-slate-600">Open View details to see which category differs.</p>
-            )}
           </div>
+          {statusTotals && <StatusTotals comparison={statusTotals} />}
 
           <ReviewSection title="Flights" status={flightCount
             ? `${flightCount} to review`
-            : matches.some(row => row.kind === 'flight') ? 'All compared flights match' : 'No flights to compare'}>
+            : matchedFlights.length ? 'All compared flights match' : 'No flights to compare'}>
             {flightRows.length > 0 && (
               <>
                 <p className="text-xs text-slate-600">Select points corrections and matches you recognize. If a flight is missing from the tracker, add it in Flights.</p>
@@ -358,10 +389,11 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
                 </ul>
               </details>
             )}
+            {matchedFlights.length > 0 && <MatchedActivity rows={matchedFlights} label="Matched flights" collapsed={flightCount > 0} />}
           </ReviewSection>
 
           <ReviewSection title="Miscellaneous" status={miscRows.length ? `${miscRows.length} to review`
-            : matches.some(row => row.kind === 'other') ? 'All compared credits match' : 'No credits to compare'}>
+            : matchedMisc.length ? 'All compared credits match' : 'No credits to compare'}>
             {miscRows.length > 0 && (
               <>
                 {miscRows.some(row => row.change) && <p className="text-xs text-slate-600">Select missing partner credits you recognize to add them to the tracker.</p>}
@@ -384,6 +416,7 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
                 </ul>
               </>
             )}
+            {matchedMisc.length > 0 && <MatchedActivity rows={matchedMisc} label="Matched credits" collapsed={miscRows.length > 0} />}
           </ReviewSection>
 
           {onApply && actionRows.length > 0 && (
@@ -402,9 +435,7 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
             </div>
           )}
 
-          <ReviewSection title="Card Spend" status={cardMonthCount ? `${countLabel(cardMonthCount, 'month')} to review`
-            : cardRows.some(row => row.result === 'Match') ? 'Compared months match'
-            : pendingMonths.length ? 'Waiting for monthly credits' : 'No monthly credits to compare'}>
+          <ReviewSection title="Card Spend" status={cardStatus}>
             {cardReviewRows.length > 0 && (
               <>
                 <p className="text-xs text-slate-600">Compare flagged months with your bank statements. You can import a missing statement or correct a posting date using the date shown by your bank.</p>
@@ -425,27 +456,15 @@ export default function AlaskaReconciliation({ activities, statementPeriods, yea
                 <ul className="divide-y divide-slate-100">{bonusRows.map(row => <ActivityRow key={row.id} row={row} />)}</ul>
               </div>
             )}
+            {comparedMonths.length > 0 && (
+              <details className="text-xs text-slate-600">
+                <summary className="cursor-pointer font-medium">Compared card months · {comparedMonths.length}</summary>
+                <p className="mt-2">Uses saved posting dates. Unused spend and refunds carry into the next month.</p>
+                <CardMonthRows rows={comparedMonths} activities={activities} />
+              </details>
+            )}
+            {matchedBonuses.length > 0 && <MatchedActivity rows={matchedBonuses} label="Matched card bonuses" collapsed />}
           </ReviewSection>
-
-          <details className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm text-slate-600">
-            <summary className="cursor-pointer font-medium text-slate-800">View details</summary>
-            <div className="mt-3 space-y-3">
-              {statusTotals && <StatusTotals report={scopedReport} comparison={statusTotals} />}
-              {cardRows.some(row => ['Match', 'N/A'].includes(row.result)) && (
-                <details className="text-xs text-slate-600">
-                  <summary className="cursor-pointer font-medium">Compared card months</summary>
-                  <p className="mt-2">Uses saved posting dates. Unused spend and refunds carry into the next month.</p>
-                  <CardMonthRows rows={cardRows.filter(row => ['Match', 'N/A'].includes(row.result))} activities={activities} />
-                </details>
-              )}
-              {matches.length > 0 && (
-                <details className="text-xs text-slate-600">
-                  <summary className="cursor-pointer font-medium">Matched activity · {matches.length}</summary>
-                  <ul className="mt-1 divide-y divide-slate-100">{matches.map(row => <ActivityRow key={row.id} row={row} />)}</ul>
-                </details>
-              )}
-            </div>
-          </details>
           {onClose && reviewCounts.length === 0 && (
             <div className="flex justify-end">
               <button type="button" onClick={onClose} className="rounded-lg bg-alaska-blue px-4 py-2 text-sm font-medium text-white">Done</button>
