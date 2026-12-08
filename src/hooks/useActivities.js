@@ -428,10 +428,10 @@ export function useActivities(uid, year) {
     const changes = { ...data, ...yearOf(data) }
     if (isDemoUid(uid)) return demoDb.update('activities', id, changes)
     const ref = doc(db, 'users', uid, 'activities', id)
-    if (reviewedFlight && (Object.hasOwn(data, 'statusPoints') || Object.hasOwn(data, 'date') || Object.hasOwn(data, 'alaskaFlightKey'))) {
+    if (reviewedFlight && ['statusPoints', 'date', 'distanceMiles', 'alaskaFlightKey'].some(field => Object.hasOwn(data, field))) {
       return runTransaction(db, async transaction => {
         const saved = (await transaction.get(ref)).data()
-        const reviewedFields = ['type', 'date', 'flightNumber', 'origin', 'destination', 'bookingType', 'fareOption', 'manuallyFlown',
+        const reviewedFields = ['type', 'date', 'flightNumber', 'origin', 'destination', 'distanceMiles', 'bookingType', 'fareOption', 'manuallyFlown',
           'statusPoints', 'statusPointsSource', 'alaskaFlightKey']
         if (!saved || reviewedFields.some(field => saved[field] !== reviewedFlight[field])) {
           throw new Error('This flight changed while you were editing. Reopen it and try again.')
