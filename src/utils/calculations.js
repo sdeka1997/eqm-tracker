@@ -35,8 +35,7 @@ export const isProjectionAwaitingMatch = (a, today = getToday()) =>
 
 export const countsTowardStatus = (a, today = getToday()) => {
   if (!isFlight(a)) return true
-  if (isManualFlight(a)) return !!a.date && a.date > today
-  return a.countsTowardStatus !== false
+  return a.countsTowardStatus !== false && (!isManualFlight(a) || (!!a.date && a.date > today))
 }
 export function getToday() {
   const now = new Date()

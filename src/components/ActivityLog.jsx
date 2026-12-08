@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { calculateFlightPoints, canUseCreditedMiles, countsTowardStatus, FARE_OPTIONS, formatMonth, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, isProjectionAwaitingMatch, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
+import { calculateFlightPoints, canUseCreditedMiles, countsTowardStatus, FARE_OPTIONS, formatMonth, getToday, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, isProjectionAwaitingMatch, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
 import MatchPicker, { dayGapLabel, FlagNote } from './MatchPicker'
 import FlightFields from './FlightFields'
 import Modal from './Modal'
@@ -164,6 +164,7 @@ function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, 
 
 export default function ActivityLog({ activities, earningMethod, creditedFlightKeys, onAdd, onDelete, onUpdate, onCancellationResolved }) {
   const currentMonth = new Date().toISOString().slice(0, 7)
+  const today = getToday()
   const [expanded, setExpanded] = useState(() => new Set(['__default__']))
   const [editing, setEditing] = useState(null)
   const { requestDelete, undo, queue: undoQueue, pendingIds, deleteError } = useUndoDelete(onDelete, activities)
@@ -274,7 +275,7 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
       <div className="space-y-2">
         {months.map(month => {
           const items = byMonth[month]
-          const monthSP = items.reduce((sum, f) => sum + (countsTowardStatus(f) ? (f.statusPoints || 0) : 0), 0)
+          const monthSP = items.reduce((sum, f) => sum + (countsTowardStatus(f, today) ? (f.statusPoints || 0) : 0), 0)
           const overdueCount = items.filter(f => isManualFlightOverdue(f)).length
           const cancellationCount = items.filter(f => f.possibleCancellation).length
           const isDefault = expanded.has('__default__')
@@ -323,9 +324,9 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
                   {items.map(a => {
                     const isManual = isManualFlight(a)
                     const isOverdue = isManualFlightOverdue(a)
-                    const isCounted = countsTowardStatus(a)
+                    const isCounted = countsTowardStatus(a, today)
+                    const canToggleCounting = !isManual || a.date > today
                     const miles = displayMiles(a, earningMethod, alaskaCreditKey(a))
-                    const toggleCounting = () => onUpdate(a.id, { countsTowardStatus: !isCounted })
 
                     return (
                     <div
@@ -338,23 +339,24 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
                       }${a.possibleCancellation ? ' pb-2.5' : ''}`}
                     >
                       <div className="flex items-center gap-3 px-4 py-2.5">
-                        {isManual ? (
+                        {!canToggleCounting ? (
                           <span
-                            className={`text-base p-1 ${isCounted ? '' : 'opacity-60'}`}
+                            className="text-base p-1 opacity-60"
                             title="Added by hand: a projected flight, not booked yet"
                           >
                             🗓️
                           </span>
                         ) : (
                         <button
-                          onClick={e => { e.stopPropagation(); toggleCounting() }}
+                          type="button"
+                          onClick={e => { e.stopPropagation(); onUpdate(a.id, { countsTowardStatus: !isCounted }) }}
                           aria-pressed={!isCounted}
                           className={`text-base rounded-full p-1 transition-colors ${
                             isCounted ? 'hover:bg-slate-100' : 'bg-slate-200 opacity-60 hover:opacity-100'
                           }`}
                           title={isCounted ? 'Stop counting this flight' : 'Count this flight'}
                         >
-                          ✈️
+                          {isManual ? '🗓️' : '✈️'}
                         </button>
                         )}
                         <div className="flex-1 min-w-0">
@@ -370,7 +372,7 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
                             {isOverdue && <span className="ml-1.5 font-medium text-amber-600">· Overdue</span>}
                             {a.plannedAs && <span className="ml-1.5 text-green-600" title={`Matched to your manual ${a.plannedAs.origin} → ${a.plannedAs.destination} (${a.plannedAs.date})`}>✓</span>}
                             {isManual && isProjectionAwaitingMatch(a) && <span className="ml-1.5 font-medium text-amber-600">· Awaiting match</span>}
-                            {!isManual && !isCounted && <span className="ml-1.5 font-medium">· Not counting</span>}
+                            {!isCounted && (a.countsTowardStatus === false || !isManual) && <span className="ml-1.5 font-medium">· Not counting</span>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
