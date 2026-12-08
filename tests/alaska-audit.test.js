@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { alaskaAuditReport, mergeAlaskaMonth, removeAlaskaFileFromMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../src/utils/alaskaAudit.js'
+import { alaskaAuditReport, linkEarlierAlaskaFile, mergeAlaskaMonth, removeAlaskaFileFromMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../src/utils/alaskaAudit.js'
 import { compareAlaskaActivity, compareStatusTotals, parseAlaskaActivity } from '../src/utils/alaskaReconciliation.js'
 
 const header = 'Date,Activity,Status,Points,Bonus Points,Total Points,Status Points'
@@ -11,6 +11,28 @@ function upload(months, report, fileId) {
     months.set(month, mergeAlaskaMonth(month, months.get(month), incoming, fileId).data)
   }
 }
+
+test('an original CSV can link earlier activity and leave shared and unrelated credits in place', () => {
+  const months = new Map()
+  const unrelated = '11/1/2026,SEA-LAX AS10,Credited,100,0,100,100'
+  const first = '11/12/2026,LAX-SEA AS20,Credited,200,0,200,200'
+  const shared = '11/30/2026,ATMOS CARD 3182 STATUS POINTS,Credited,0,0,0,404'
+  const original = csv(first, shared)
+  upload(months, csv(unrelated))
+  upload(months, original)
+  upload(months, csv(shared), 'other-file')
+  const saved = months.get('2026-11')
+  assert.throws(() => linkEarlierAlaskaFile(saved, { ...original, rows: original.rows.slice(1) }, 'original-file'), /could not be separated/)
+
+  const linked = linkEarlierAlaskaFile(saved, original, 'original-file')
+  assert.deepEqual(linked.ranges, saved.ranges)
+  assert.deepEqual(linked.rows.map(row => row.points), [100, 200, 404])
+  const removed = removeAlaskaFileFromMonth(linked, 'original-file')
+  assert.deepEqual(removed.rows.map(row => row.points), [100, 404])
+  assert.deepEqual(removed.ranges, [
+    { start: '2026-11-01', end: '2026-11-01' }, { start: '2026-11-30', end: '2026-11-30' },
+  ])
+})
 
 test('removing a file drops only its dates and credits, including individual copies', () => {
   const months = new Map()

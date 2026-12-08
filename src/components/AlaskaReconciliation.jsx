@@ -238,7 +238,7 @@ function OverlapReview({ report, disabled, onResolve }) {
   )
 }
 
-function SavedCSVs({ files, error, onRetry, removal, busy, onChoose, onCancel, onRemove }) {
+function SavedCSVs({ files, error, onRetry, removal, busy, reading, onChoose, onCancel, onRemove, onLink }) {
   return (
     <details className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs text-slate-600">
       <summary className="cursor-pointer font-medium text-slate-800">
@@ -261,7 +261,13 @@ function SavedCSVs({ files, error, onRetry, removal, busy, onChoose, onCancel, o
                       <span>{csvDates.formatRange(new Date(file.start), new Date(file.end))}</span>
                       {file.uploadedAt != null && <span>Uploaded {uploadTime.format(file.uploadedAt)}</span>}
                     </div>
-                    {!file.removable && <p>Activity from this earlier upload was merged without a file link.</p>}
+                    {!file.removable && (
+                      <div className="flex flex-wrap items-center justify-between gap-x-3">
+                        <p>Link the original file to enable removal.</p>
+                        <FileUpload compact label="Link original CSV" accept=".csv,text/csv" busyLabel="Checking original CSV…"
+                          reading={reading === file.id} disabled={busy || Boolean(removal)} onFiles={files => onLink(files, file.id)} />
+                      </div>
+                    )}
                   </div>
                   {file.removable && (
                     <button type="button" disabled={busy || Boolean(removal)} onClick={() => onChoose(file)}
@@ -300,13 +306,17 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
   const [restoreId, setRestoreId] = useState(null)
   const [pendingRemoval, setPendingRemoval] = useState(null)
   const removal = files?.some(file => file.id === pendingRemoval?.id && file.uploadedAt === pendingRemoval.uploadedAt) ? pendingRemoval : null
-  async function readFile([file]) {
+  async function readFile([file], earlierFileId) {
     setNotice('')
     setError('')
-    setReading(true)
+    setReading(earlierFileId || true)
     try {
       if (file.size > 5 * 1024 * 1024) throw new Error('Choose an Alaska CSV smaller than 5 MB.')
-      const { added, updated, years, duplicate } = await importExport(await file.text(), file.name)
+      const { added, updated, years, duplicate, linked } = await importExport(await file.text(), file.name, earlierFileId)
+      if (linked) {
+        setNotice('CSV linked. Use × next to the filename to remove it.')
+        return
+      }
       if (duplicate) {
         setNotice('This CSV is already saved.')
         return
@@ -446,8 +456,8 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
           dropLabel="Drop CSV here or click to browse"
           description="Alaska Points Activity CSV"
           busyLabel="Saving Alaska activity…"
-          reading={Boolean(reading)}
-          disabled={saving || Boolean(removal)}
+          reading={reading === true}
+          disabled={Boolean(saving || removal || typeof reading === 'string')}
           compact={compactUpload}
           accept=".csv,text/csv"
           onFiles={readFile}
@@ -456,7 +466,7 @@ export default function AlaskaReconciliation({ uid, activities, statementPeriods
       {notice && <p role="status" className="text-sm text-emerald-700">{notice}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       {(report || files?.length > 0) && (files || historyError) && (
-        <SavedCSVs files={files} error={historyError} onRetry={retry} removal={removal} busy={busy}
+        <SavedCSVs files={files} error={historyError} onRetry={retry} removal={removal} busy={busy} reading={reading} onLink={readFile}
           onChoose={file => { setPendingRemoval(file); setError(''); setNotice('') }}
           onCancel={() => setPendingRemoval(null)} onRemove={removeCSV} />
       )}

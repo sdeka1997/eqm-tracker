@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { collection, doc, documentId, onSnapshot, query, runTransaction, serverTimestamp, where } from 'firebase/firestore'
+import { collection, doc, documentId, getDocsFromServer, onSnapshot, query, runTransaction, serverTimestamp, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import { demoDb, isDemoUid, subscribeDemo } from '../demo/demoStore'
-import { alaskaAuditReport, mergeAlaskaMonth, removeAlaskaFileFromMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../utils/alaskaAudit'
+import { alaskaAuditReport, linkEarlierAlaskaFile, mergeAlaskaMonth, removeAlaskaFileFromMonth, resolveAlaskaOverlap, splitAlaskaExport } from '../utils/alaskaAudit'
 import { parseAlaskaActivity } from '../utils/alaskaReconciliation'
 
 function assertMonthSize(month) {
@@ -62,12 +62,13 @@ export function useAlaskaAudit(uid, year) {
     return () => { clearTimeout(timer); clearTimeout(historyTimer); unsubscribe(); unsubscribeFiles() }
   }, [uid, demo, year, loadAttempt])
 
-  async function importExport(contents, fileName) {
+  async function importExport(contents, fileName, earlierFileId) {
     const report = parseAlaskaActivity(contents)
     const parts = [...splitAlaskaExport(report)]
     if (parts.length > 480) throw new Error('Choose a CSV with a shorter date range.')
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(contents))
     const id = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+    if (earlierFileId && earlierFileId !== id) throw new Error('Choose the original CSV for this saved upload.')
     const years = [...new Set(parts.map(([month]) => Number(month.slice(0, 4))))]
     const file = { fileName, start: report.start, end: report.end, years, removable: true }
     const merge = saved => {
@@ -97,6 +98,30 @@ export function useAlaskaAudit(uid, year) {
 
     const refs = parts.map(([month]) => doc(months, month))
     const fileRef = doc(db, 'users', uid, 'alaskaAuditFiles', id)
+    if (earlierFileId) {
+      const filesRef = collection(db, 'users', uid, 'alaskaAuditFiles')
+      const candidates = await getDocsFromServer(query(filesRef, where('end', '>=', report.start)))
+      const earlierOverlaps = candidates.docs.filter(record => record.id !== id && !record.data().removable && record.data().start <= report.end)
+      return runTransaction(db, async transaction => {
+        const stored = (await transaction.get(fileRef)).data()
+        if (stored?.removable) return { linked: true }
+        if (!stored || stored.start !== report.start || stored.end !== report.end) {
+          throw new Error('This upload changed. Reopen the saved CSV list and try again.')
+        }
+        const overlaps = await Promise.all(earlierOverlaps.map(record => transaction.get(record.ref)))
+        if (overlaps.some(record => record.exists() && !record.data().removable)) {
+          throw new Error('Another earlier CSV covers some of these dates. The audit cannot tell which file supplied those credits.')
+        }
+        const saved = await Promise.all(refs.map(ref => transaction.get(ref)))
+        saved.forEach((snapshot, index) => {
+          const next = linkEarlierAlaskaFile(snapshot.data(), parts[index][1], id)
+          assertMonthSize(next)
+          transaction.set(refs[index], next)
+        })
+        transaction.update(fileRef, { removable: true })
+        return { linked: true }
+      })
+    }
     return runTransaction(db, async transaction => {
       if ((await transaction.get(fileRef)).exists()) return { duplicate: true, years }
       const saved = await Promise.all(refs.map(ref => transaction.get(ref)))

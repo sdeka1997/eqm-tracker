@@ -157,6 +157,40 @@ function removeSource(row, fileId) {
   return fileIds.length || row.fromEarlierUploads ? { ...row, fileIds } : null
 }
 
+export function linkEarlierAlaskaFile(saved, incoming, fileId) {
+  const earlier = saved?.earlierRanges ?? saved?.ranges ?? []
+  const { start, end } = incoming
+  const isEarlier = row => (!row.fileIds || row.fromEarlierUploads) && row.date >= start && row.date <= end
+  const previousRows = (saved?.rows ?? []).flatMap(row => [row, ...(row.previousVersions || [])])
+  const previousPending = (saved?.conflicts ?? []).map(conflict => conflict.incoming)
+  const recorded = [...previousRows, ...previousPending].filter(isEarlier).map(signature).sort()
+  const original = incoming.rows.map(signature).sort()
+  if (!earlier.some(range => start >= range.start && end <= range.end)
+    || recorded.length !== original.length || recorded.some((value, index) => value !== original[index])) {
+    throw new Error('This CSV’s dates or credits could not be separated from earlier uploads.')
+  }
+
+  const attach = row => {
+    if (!isEarlier(row)) return row
+    const linked = { ...recordSource(row, fileId) }
+    delete linked.fromEarlierUploads
+    return linked
+  }
+  const earlierRanges = earlier.flatMap(range => {
+    if (range.end < start || range.start > end) return [range]
+    return [
+      ...(range.start < start ? [{ start: range.start, end: shiftDate(start, -1) }] : []),
+      ...(range.end > end ? [{ start: shiftDate(end, 1), end: range.end }] : []),
+    ]
+  })
+  return {
+    ...saved, earlierRanges,
+    fileRanges: { ...saved.fileRanges, [fileId]: { start, end } },
+    rows: saved.rows.map(row => ({ ...attach(row), ...(row.previousVersions && { previousVersions: row.previousVersions.map(attach) }) })),
+    conflicts: saved.conflicts.map(conflict => ({ ...conflict, incoming: attach(conflict.incoming) })),
+  }
+}
+
 export function removeAlaskaFileFromMonth(saved, fileId) {
   if (!saved?.fileRanges?.[fileId]) throw new Error('This CSV’s activity could not be separated. No changes were saved.')
   const fileRanges = { ...saved.fileRanges }
