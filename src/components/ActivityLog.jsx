@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { planFlightBonuses } from '../utils/flightBonuses'
+import FlightPointsBreakdown from './FlightPointsBreakdown'
 import { calculateFlightPoints, canUseCreditedMiles, countsTowardStatus, FARE_OPTIONS, formatMonth, getToday, groupByMonth, isFlight, isManualFlight, isManualFlightOverdue, isProjectionAwaitingMatch, projectionSnapshot, rankFlightSuggestions } from '../utils/calculations'
 import MatchPicker, { dayGapLabel, FlagNote } from './MatchPicker'
 import FlightFields from './FlightFields'
@@ -12,9 +14,12 @@ function displayMiles(flight, earningMethod, alaskaCredited) {
   return alaskaCredited && canUseCreditedMiles(flight, earningMethod) ? flight.statusPoints : flight.distanceMiles
 }
 
-function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, onSave, onMarkFlown, onDelete, onClose }) {
+function FlightEditModal({ flight, earningMethod, alaskaCreditKey, bonusActivities, verifiedActivityIds, renderExtra, onSave, onMarkFlown, onDelete, onClose }) {
   useEscapeClose(onClose)
   const [original] = useState(flight)
+  const [originalBonuses] = useState(bonusActivities)
+  const [bonusDrafts, setBonusDrafts] = useState(() => bonusActivities.filter(item => item.linkedFlightId === flight.id))
+  const [showPoints, setShowPoints] = useState(false)
   const [milesDraft, setMilesDraft] = useState(null)
   const [bookingType, setBookingType] = useState(flight.bookingType || '')
   const [fareOption, setFareOption] = useState(flight.fareOption || '')
@@ -40,7 +45,9 @@ function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, 
   const hasCreditedMiles = alaskaCredited && canUseCreditedMiles(flight, earningMethod)
   const parsedDate = new Date(date)
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(+parsedDate) && parsedDate.toISOString().slice(0, 10) === date
-  const saveDisabled = !bookingType || !validMiles || !validDate || saving
+  let bonusError = ''
+  try { planFlightBonuses(flight.id, bonusDrafts, originalBonuses) } catch (error) { bonusError = error.message }
+  const saveDisabled = !bookingType || !validMiles || !validDate || !!bonusError || saving
 
   function flightUpdates() {
     const number = flightNumber.toUpperCase().trim() || null
@@ -63,7 +70,7 @@ function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, 
     setSaving(true)
     setSaveError('')
     try {
-      await save(flightUpdates(), original)
+      await save(flightUpdates(), original, bonusDrafts, originalBonuses)
     } catch (error) {
       setSaveError(error.message)
     } finally {
@@ -85,7 +92,7 @@ function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, 
   const inlineButtonClass = 'cursor-pointer hover:text-alaska-blue hover:underline underline-offset-2'
 
   return (
-    <Modal onClose={onClose}>
+    <Modal onClose={onClose} className="max-h-[90dvh] overflow-y-auto">
         <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
           <div>
             <h2 className="font-semibold text-slate-800">{flight.origin} → {flight.destination}</h2>
@@ -132,11 +139,16 @@ function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, 
             </p>
           </div>
           <div className="shrink-0 text-right">
-            <div className="text-xl font-black text-alaska-blue">+{livePoints.toLocaleString()}</div>
+            <button type="button" aria-label="Edit status points and bonuses" aria-expanded={showPoints}
+              onClick={() => setShowPoints(value => !value)} className="text-xl font-black text-alaska-blue hover:underline underline-offset-4">
+              +{(livePoints + bonusDrafts.reduce((sum, item) => sum + (Number(item.statusPoints) || 0), 0)).toLocaleString()}
+            </button>
             <div className="text-xs text-slate-400">{savedManual && !updateEstimate && !alaskaCredited ? 'Manual SP' : 'SP'}</div>
           </div>
         </div>
         <div className="p-5 space-y-3">
+          {showPoints && <FlightPointsBreakdown flightId={flight.id} date={date} basePoints={livePoints}
+            drafts={bonusDrafts} onChange={setBonusDrafts} originals={originalBonuses} verifiedIds={verifiedActivityIds} />}
           <FlightFields
             hideDistance
             bookingType={bookingType} onBookingTypeChange={setBookingType}
@@ -145,6 +157,7 @@ function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, 
           />
           {!validDate && <p role="alert" className="text-xs text-red-700">Enter a valid flight date.</p>}
           {!validMiles && <p role="alert" className="text-xs text-red-700">Enter a whole number of miles, zero or higher.</p>}
+          {bonusError && <p role="alert" className="text-xs text-red-700">{bonusError}</p>}
           {saveError && <p role="alert" className="text-xs text-red-700">{saveError}</p>}
           {renderExtra?.({ date })}
           {onMarkFlown && date && isManualFlightOverdue({ ...flight, date }) && (
@@ -162,7 +175,7 @@ function FlightEditModal({ flight, earningMethod, alaskaCreditKey, renderExtra, 
   )
 }
 
-export default function ActivityLog({ activities, earningMethod, creditedFlightKeys, onAdd, onDelete, onUpdate, onCancellationResolved }) {
+export default function ActivityLog({ activities, earningMethod, creditedFlightKeys, verifiedActivityIds, bonusActivities = [], onSaveFlight, onAdd, onDelete, onUpdate, onCancellationResolved }) {
   const currentMonth = new Date().toISOString().slice(0, 7)
   const today = getToday()
   const [expanded, setExpanded] = useState(() => new Set(['__default__']))
@@ -254,17 +267,18 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
           flight={editingFlight}
           earningMethod={earningMethod}
           alaskaCreditKey={alaskaCreditKey(editingFlight)}
+          bonusActivities={bonusActivities} verifiedActivityIds={verifiedActivityIds}
           renderExtra={isManualFlight(editingFlight)
             ? ({ date }) => renderMatchSection(editingFlight, { date })
             : editingFlight.plannedAs ? () => renderMatchedBanner(editingFlight) : undefined}
-          onSave={async (updates, original) => { await onUpdate(editingFlight.id, updates, original); setEditing(null) }}
-          onMarkFlown={isManualFlight(editingFlight) ? async (updates, original) => {
+          onSave={async (updates, original, drafts, originals) => { await onSaveFlight(original, updates, drafts, originals); setEditing(null) }}
+          onMarkFlown={isManualFlight(editingFlight) ? async (updates, original, drafts, originals) => {
             const alreadyLogged = flights.some(f => f.id !== editingFlight.id && !isManualFlight(f)
               && f.date === (updates.date ?? editingFlight.date) && f.origin === editingFlight.origin && f.destination === editingFlight.destination
               && (!f.flightNumber || !updates.flightNumber
                 || f.flightNumber.replace(/\s/g, '').toUpperCase() === updates.flightNumber.replace(/\s/g, '').toUpperCase()))
             if (alreadyLogged) throw new Error('A flight with these details is already in your log. Match the projection to it instead.')
-            await onUpdate(editingFlight.id, { ...updates, manuallyFlown: true, countsTowardStatus: true }, original)
+            await onSaveFlight(original, { ...updates, manuallyFlown: true, countsTowardStatus: true }, drafts, originals)
             setEditing(null)
           } : undefined}
           onDelete={() => { deleteFlight(editingFlight); setEditing(null) }}
@@ -276,6 +290,7 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
         {months.map(month => {
           const items = byMonth[month]
           const monthSP = items.reduce((sum, f) => sum + (countsTowardStatus(f, today) ? (f.statusPoints || 0) : 0), 0)
+            + bonusActivities.filter(item => items.some(f => f.id === item.linkedFlightId)).reduce((sum, item) => sum + (item.statusPoints || 0), 0)
           const overdueCount = items.filter(f => isManualFlightOverdue(f)).length
           const cancellationCount = items.filter(f => f.possibleCancellation).length
           const isDefault = expanded.has('__default__')
@@ -326,6 +341,9 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
                     const isOverdue = isManualFlightOverdue(a)
                     const isCounted = countsTowardStatus(a, today)
                     const canToggleCounting = !isManual || a.date > today
+                    const linkedBonuses = bonusActivities.filter(item => item.linkedFlightId === a.id)
+                    const bonusSP = linkedBonuses.reduce((sum, item) => sum + (item.statusPoints || 0), 0)
+                    const flightTotal = (a.statusPoints || 0) + bonusSP
                     const miles = displayMiles(a, earningMethod, alaskaCreditKey(a))
 
                     return (
@@ -367,6 +385,7 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
                           </div>
                           <div className="text-xs text-slate-400">
                             {a.date}
+                            {verifiedActivityIds?.has(a.id) && bonusActivities.filter(item => item.linkedFlightId === a.id).every(item => verifiedActivityIds.has(item.id)) && <span className="ml-1.5 text-alaska-blue" role="img" aria-label="Verified by Alaska activity" title="Flight and any linked bonuses verified by Alaska activity">✓</span>}
                             {miles > 0 && ` · ${miles.toLocaleString()} mi`}
                             {a.manuallyFlown && <span> · Marked as flown</span>}
                             {isOverdue && <span className="ml-1.5 font-medium text-amber-600">· Overdue</span>}
@@ -379,11 +398,11 @@ export default function ActivityLog({ activities, earningMethod, creditedFlightK
                           <div className="text-right">
                             {isManual ? (
                               <div className={`text-xs font-bold border border-dashed rounded px-1.5 py-0.5 ${isCounted ? 'text-alaska-blue border-alaska-blue/40' : 'text-slate-400 border-slate-300 line-through'}`}>
-                                +{(a.statusPoints || 0).toLocaleString()} SP
+                                +{flightTotal.toLocaleString()} SP
                               </div>
                             ) : (
                               <>
-                                <div className={`text-xs font-bold ${isCounted ? 'text-alaska-blue' : 'text-slate-400'}`}>+{(a.statusPoints || 0).toLocaleString()}</div>
+                                <div className={`text-xs font-bold ${isCounted ? 'text-alaska-blue' : 'text-slate-400'}`}>+{flightTotal.toLocaleString()}</div>
                                 <div className="text-xs text-slate-400">SP</div>
                               </>
                             )}

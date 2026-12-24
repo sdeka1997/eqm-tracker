@@ -37,7 +37,7 @@ function MiscEditModal({ item = {}, onSave, onDelete, onClose }) {
   )
 }
 
-export default function MiscSection({ activities, onAdd, onUpdate, onDelete }) {
+export default function MiscSection({ verifiedActivityIds, activities, onAdd, onUpdate, onDelete }) {
   const [editing, setEditing] = useState(null)
   const [adding, setAdding] = useState(false)
   const { requestDelete, undo, queue: undoQueue, pendingIds, deleteError } = useUndoDelete(onDelete, activities)
@@ -65,7 +65,10 @@ export default function MiscSection({ activities, onAdd, onUpdate, onDelete }) {
               <span className="text-base">🎁</span>
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-medium text-slate-700 truncate">{a.description}</div>
-                <div className="text-xs text-slate-400">{a.date}</div>
+                <div className="text-xs text-slate-400">{a.date}
+                  {verifiedActivityIds?.has(a.id) && <span className="ml-1.5 text-alaska-blue" role="img" aria-label="Verified by Alaska activity" title="Verified by Alaska activity">✓</span>}
+                  {a.linkedFlightId && <span> · Flight bonus</span>}
+                </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <span className="text-xs font-bold text-alaska-blue">+{(a.statusPoints || 0).toLocaleString()} SP</span>
@@ -85,7 +88,7 @@ export default function MiscSection({ activities, onAdd, onUpdate, onDelete }) {
       {editing && (
         <MiscEditModal
           item={editing}
-          onSave={async data => { await onUpdate(editing.id, data); setEditing(null) }}
+          onSave={async data => { await onUpdate(editing.id, { ...data, ...(editing.alaskaActivityKey && (editing.date !== data.date || editing.description !== data.description || editing.statusPoints !== data.statusPoints) ? { alaskaActivityKey: null } : {}) }); setEditing(null) }}
           onDelete={() => { requestDelete(editing.id, editing.description || 'Entry'); setEditing(null) }}
           onClose={() => setEditing(null)}
         />

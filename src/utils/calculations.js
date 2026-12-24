@@ -1,4 +1,5 @@
 import { isStatementBacked } from './statementCoverage.js'
+import { isLinkedFlightBonus } from './flightBonuses.js'
 
 const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 
@@ -241,7 +242,7 @@ export function getCardMonths(activities, year, today = getToday()) {
   }).reverse()
 }
 
-export function getStatusBreakdown(activities, months, today = getToday()) {
+export function getStatusBreakdown(activities, months, today = getToday(), allActivities = activities) {
   const totals = {
     flights: { earned: 0, planned: 0 },
     card: { earned: 0, live: 0, planned: 0 },
@@ -249,7 +250,7 @@ export function getStatusBreakdown(activities, months, today = getToday()) {
   }
   for (const a of activities) {
     if (isCardItem(a) || !countsTowardStatus(a, today)) continue
-    const group = isFlight(a) ? totals.flights : totals.misc
+    const group = isFlight(a) || isLinkedFlightBonus(a, allActivities) ? totals.flights : totals.misc
     group[(a.date || '') <= today ? 'earned' : 'planned'] += a.statusPoints || 0
   }
   for (const { earned, live, planned } of months) {

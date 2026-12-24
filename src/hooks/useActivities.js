@@ -5,6 +5,7 @@ import {
 } from 'firebase/firestore'
 import { hasUnreviewedPlaidOverlap, plaidOverlapCandidates } from '../utils/cardStatement'
 import { db } from '../firebase'
+import { planFlightBonuses } from '../utils/flightBonuses'
 import { isDemoUid, subscribeDemo, demoDb } from '../demo/demoStore'
 import { getCardMonths, getStatusBreakdown, getToday, projectionSnapshot } from '../utils/calculations'
 import { activeStatementLedger, archivedPlannedPurchases, canRestorePlaidPostingDate, confirmedCardFields, coveredByStatement, coveredPlaidDate, isBankImport, isStatementBacked, maxCardAssignments,
@@ -331,7 +332,7 @@ export function useActivities(uid, year) {
         }
         const unchanged = activity.type === 'card_spend' ? sameReviewedCard(saved, activity)
           : saved && ['type', 'date', 'statusPoints', 'flightNumber', 'origin', 'destination', 'countsTowardStatus',
-            'importedFrom', 'manuallyFlown', 'alaskaFlightKey', 'alaskaActivityKey', 'statusPointsSource', 'description']
+            'importedFrom', 'manuallyFlown', 'alaskaFlightKey', 'alaskaActivityKey', 'statusPointsSource', 'description', 'linkedFlightId']
             .every(field => saved[field] === activity[field])
         if (!unchanged
           || (activity.type === 'card_spend' && data.excludedFromCardPoints && !data.statementMatchKey && saved.plannedAs)) {
@@ -442,6 +443,39 @@ export function useActivities(uid, year) {
     await updateDoc(ref, changes)
   }
 
+  async function saveFlightDetails(flight, data, drafts, originals) {
+    const changes = planFlightBonuses(flight.id, drafts, originals)
+    const flightFields = ['type', 'date', 'flightNumber', 'origin', 'destination', 'distanceMiles',
+      'bookingType', 'fareOption', 'statusPoints', 'statusPointsSource', 'alaskaFlightKey', 'flightBonusRevision']
+    const bonusFields = ['type', 'date', 'description', 'statusPoints', 'linkedFlightId', 'alaskaActivityKey']
+    const same = (saved, reviewed, fields) => saved && fields.every(field => saved[field] === reviewed[field])
+    if (isDemoUid(uid)) {
+      await updateActivity(flight.id, { ...data, flightBonusRevision: (flight.flightBonusRevision || 0) + 1 })
+      for (const { original, data: bonus } of changes) {
+        if (original) await updateActivity(original.id, bonus)
+        else await addActivity(bonus)
+      }
+      return
+    }
+    const activitiesRef = collection(db, 'users', uid, 'activities')
+    const flightRef = doc(activitiesRef, flight.id)
+    const writes = changes.map(change => ({ ...change,
+      ref: change.original ? doc(activitiesRef, change.original.id) : doc(activitiesRef) }))
+    await runTransaction(db, async transaction => {
+      const savedFlight = (await transaction.get(flightRef)).data()
+      const savedBonuses = await Promise.all(writes.map(write => write.original ? transaction.get(write.ref) : null))
+      if (!same(savedFlight, flight, flightFields) || writes.some((write, index) => write.original &&
+        !same(savedBonuses[index]?.data(), write.original, bonusFields))) {
+        throw new Error('The flight or a bonus changed while you were editing. Reopen the flight.')
+      }
+      transaction.update(flightRef, { ...data, ...yearOf(data), flightBonusRevision: (savedFlight.flightBonusRevision || 0) + 1 })
+      writes.forEach(write => {
+        if (write.original) transaction.update(write.ref, write.data)
+        else transaction.set(write.ref, { ...write.data, createdAt: serverTimestamp() })
+      })
+    })
+  }
+
   async function correctCardPostingDate(activity, date, { excludedFromCardPoints, plaidMatch } = {}) {
     const parsed = new Date(date)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsed) ||
@@ -542,10 +576,10 @@ export function useActivities(uid, year) {
 
   const activities = allActivities.filter(a => a.year === year)
   const cardMonths = getCardMonths(allActivities, year, today)
-  const statusBreakdown = getStatusBreakdown(activities, cardMonths, today)
+  const statusBreakdown = getStatusBreakdown(activities, cardMonths, today, allActivities)
   const livePoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.earned, 0)
   const earnedPoints = livePoints - statusBreakdown.card.live
   const plannedPoints = Object.values(statusBreakdown).reduce((sum, group) => sum + group.planned, 0)
   const totalPoints = livePoints + plannedPoints
-  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, livePoints, plannedPoints, totalPoints, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, unlinkArchivedCardProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, removeStatementImport, saveCardAssignments, undoCardAssignments }
+  return { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities, earnedPoints, livePoints, plannedPoints, totalPoints, saveFlightDetails, addActivity, removeActivity, updateActivity, correctCardPostingDate, updateStatementProjection, unlinkArchivedCardProjection, loadPlaidLedger, importPlaidActivity, applyCorrections, restoreCorrections, saveStatementImport, removeStatementImport, saveCardAssignments, undoCardAssignments }
 }

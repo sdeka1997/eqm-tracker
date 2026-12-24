@@ -20,13 +20,14 @@ import CardSpendSection from './CardSpendSection'
 import MiscSection from './MiscSection'
 import ReviewQueue from './ReviewQueue'
 import { usePending } from '../hooks/usePending'
-import { canUseCreditedMiles, getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
-import { compareAlaskaActivity } from '../utils/alaskaReconciliation'
+import { getCurrentTier, getNextTier, EARNING_METHODS, CURRENT_YEAR, projectionSnapshot, isFlight, isManualFlight } from '../utils/calculations'
+import { compareAlaskaActivity, verifiedAlaskaActivityIds, miscKey } from '../utils/alaskaReconciliation'
 import { archivedPlannedPurchases, statementPeriodType, unassignedBankImports } from '../utils/statementCoverage'
 import DemoCardSync from './DemoCardSync'
 import DemoGmailScan from './DemoGmailScan'
 import DemoTour from './DemoTour'
 import { gmailReplacement } from '../utils/gmailReview'
+import { isLinkedFlightBonus } from '../utils/flightBonuses'
 
 const EARNING_METHOD_KEY = 'atmos_earning_method'
 
@@ -56,18 +57,16 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
     () => localStorage.getItem(EARNING_METHOD_KEY) || 'distance'
   )
   const { activities, allActivities, records, cardMonths, statusBreakdown, loading, error, retryActivities,
-    livePoints, totalPoints, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
+    livePoints, totalPoints, saveFlightDetails, addActivity, removeActivity, updateActivity, updateStatementProjection, loadPlaidLedger, importPlaidActivity,
     applyCorrections, restoreCorrections, saveStatementImport, removeStatementImport, saveCardAssignments, undoCardAssignments,
     correctCardPostingDate, unlinkArchivedCardProjection } = useActivities(user.uid, year)
-  const needsEarlierCredits = activities.some(activity => isFlight(activity) && !isManualFlight(activity)
-    && !activity.alaskaFlightKey && activity.statusPoints !== activity.distanceMiles && canUseCreditedMiles(activity, earningMethod))
-  const alaskaAudit = useAlaskaAudit(user.uid, year, needsEarlierCredits || modal === 'reconciliation' || statementImportSource === 'reconciliation')
-  const creditedFlightKeys = useMemo(() => {
-    if (!needsEarlierCredits || !alaskaAudit.report) return new Map()
-    return new Map(compareAlaskaActivity(alaskaAudit.report, allActivities).rows
-      .filter(row => row.trackerFlightId && row.result === 'Match' && row.status.toLowerCase() === 'credited')
-      .map(row => [row.trackerFlightId, row.key]))
-  }, [needsEarlierCredits, alaskaAudit.report, allActivities])
+  const alaskaAudit = useAlaskaAudit(user.uid, year)
+  const auditComparison = useMemo(() => alaskaAudit.report
+    ? compareAlaskaActivity(alaskaAudit.report, allActivities) : null, [alaskaAudit.report, allActivities])
+  const verifiedActivityIds = useMemo(() => verifiedAlaskaActivityIds(auditComparison), [auditComparison])
+  const creditedFlightKeys = useMemo(() => new Map((auditComparison?.rows || [])
+    .filter(row => row.trackerFlightId && verifiedActivityIds.has(row.trackerFlightId))
+    .map(row => [row.trackerFlightId, row.key])), [auditComparison, verifiedActivityIds])
   const unassignedImports = useMemo(() => unassignedBankImports(records), [records])
   const statementPeriods = useMemo(() => records.filter(record => record.type === statementPeriodType), [records])
   const archivedPurchases = useMemo(() => archivedPlannedPurchases(records)
@@ -525,6 +524,9 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   activities={activities}
                   earningMethod={earningMethod}
                   creditedFlightKeys={creditedFlightKeys}
+                  verifiedActivityIds={verifiedActivityIds}
+                  bonusActivities={allActivities.filter(a => a.type === 'misc')}
+                  onSaveFlight={saveFlightDetails}
                   onAdd={addActivity}
                   onDelete={removeActivity}
                   onUpdate={updateActivity}
@@ -561,7 +563,7 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
               onSync={() => setModal('plaid')} onImportStatements={demo ? undefined : () => setModal('card-review')}
               cardConnected={plaidConnected} />
             </div>
-            <MiscSection activities={activities} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
+            <MiscSection verifiedActivityIds={verifiedActivityIds} activities={activities.filter(item => !isLinkedFlightBonus(item, allActivities))} onAdd={addActivity} onUpdate={updateActivity} onDelete={removeActivity} />
 
 
 
@@ -614,6 +616,20 @@ export default function Dashboard({ user, calendarToken, onSignOut, onRefreshGma
                   <AlaskaReconciliation audit={alaskaAudit} activities={allActivities} statementPeriods={statementPeriods} year={year} demo={demo} backup={demo ? null : alaskaBackup}
                     onApply={(changes, id) => applyCorrections(changes, id, 'alaskaActivityBackup')}
                     onRestore={id => restoreCorrections(id, 'alaskaActivityBackup')}
+                    onLinkFlightBonus={async (row, flightId, existingId) => {
+                      const originals = allActivities.filter(item => item.type === 'misc')
+                      const existing = originals.find(item => item.id === (existingId || row.trackerActivityId))
+                      if (!flightId) {
+                        if (existing) await updateActivity(existing.id, { linkedFlightId: null })
+                        return
+                      }
+                      const flight = allActivities.find(item => item.type === 'flight' && item.id === flightId)
+                      if (!flight) throw new Error('The flight is no longer available. Reopen the audit.')
+                      const draft = { ...(existing || {}), date: row.date, description: row.label, statusPoints: row.points,
+                        alaskaActivityKey: miscKey(row.date, row.label, row.points) }
+                      const drafts = originals.filter(item => item.linkedFlightId === flightId && item.id !== existing?.id)
+                      await saveFlightDetails(flight, {}, [...drafts, draft], originals)
+                    }}
                     onCorrectDate={correctCardPostingDate}
                     onClose={() => setModal(null)}
                     onImportStatements={demo ? undefined : () => { setStatementImportSource('reconciliation'); setModal('card-review') }} />

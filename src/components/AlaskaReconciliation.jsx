@@ -1,8 +1,9 @@
+import FlightBonusAudit from './FlightBonusAudit'
 import ImportInstructions from './ImportInstructions'
 import FileUpload from './FileUpload'
 import ReviewCardSpend from './ReviewCardSpend'
 import { Children, useState } from 'react'
-import { alaskaFlightCorrection, compareAlaskaActivity, compareStatusTotals } from '../utils/alaskaReconciliation'
+import { alaskaFlightCorrection, compareAlaskaActivity, compareStatusTotals, isFlightBonusCredit } from '../utils/alaskaReconciliation'
 
 function PointComparison({ alaska, tracker }) {
   const difference = tracker == null || alaska == null ? null : tracker - alaska
@@ -152,6 +153,13 @@ function ReviewSection({ title, status, children }) {
   )
 }
 
+function ReviewGroup({ title, children }) {
+  return <section aria-label={title} className="space-y-2 rounded-xl border border-slate-200 p-3">
+    <h4 className="text-sm font-semibold text-slate-800">{title}</h4>
+    {children}
+  </section>
+}
+
 function MatchedActivity({ rows, label, collapsed }) {
   const list = <ul className="divide-y divide-slate-100">{rows.map(row => <ActivityRow key={row.id} row={row} />)}</ul>
   return collapsed ? (
@@ -211,7 +219,7 @@ function OverlapReview({ report, disabled, onResolve }) {
   const rowsById = new Map(report.rows.map(row => [row.id, row]))
   const actionStyle = 'text-xs font-medium text-alaska-blue hover:underline disabled:opacity-40'
   return (
-    <ReviewSection title="Overlapping activity" status={`${report.conflicts.length} to review`}>
+    <ReviewGroup title="Overlapping activity">
       <p className="text-xs text-slate-600">These uploaded credits might already exist in your audit. The saved credits count until you decide.</p>
       <ul className="divide-y divide-slate-100">
         {report.conflicts.map(conflict => (
@@ -233,7 +241,7 @@ function OverlapReview({ report, disabled, onResolve }) {
           </li>
         ))}
       </ul>
-    </ReviewSection>
+    </ReviewGroup>
   )
 }
 
@@ -294,7 +302,7 @@ function SavedCSVs({ files, error, onRetry, removal, busy, reading, onChoose, on
   )
 }
 
-export default function AlaskaReconciliation({ audit, activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements, onClose }) {
+export default function AlaskaReconciliation({ audit, activities, statementPeriods, year, demo, backup, onApply, onRestore, onCorrectDate, onImportStatements, onLinkFlightBonus, onClose }) {
   const { report, files, historyError, error: loadError, loading, retry, importExport, removeExport, resolveOverlap } = audit
   const [error, setError] = useState('')
   const [reading, setReading] = useState(null)
@@ -372,7 +380,7 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
     const change = chosen ? alaskaFlightCorrection(chosen, row) : row.change
     return { ...row, chosen, change }
   })
-  const actionRows = reviewRows.filter(row => row.change || row.canChooseFlight && available.length)
+  const actionRows = reviewRows.filter(row => !isFlightBonusCredit(row)).filter(row => row.change || row.canChooseFlight && available.length)
   const selectedRows = actionRows.filter(row => row.change && selected[row.id] === row.points)
   const selectedFlightIds = selectedRows.flatMap(row => row.change.activity ? [row.change.activity.id] : [])
   const duplicateSelection = new Set(selectedFlightIds).size !== selectedFlightIds.length
@@ -381,8 +389,15 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
   const flightRows = reviewRows.filter(row => row.kind === 'flight')
   const associatedFlights = new Set(flightRows.flatMap(row => [row.suggestedFlight?.id, row.chosen?.id]))
   const trackerOnly = (comparison?.trackerOnly || []).filter(flight => !associatedFlights.has(flight.id))
-  const flightCount = flightRows.length + trackerOnly.length
-  const miscRows = reviewRows.filter(row => row.kind === 'other')
+  const flightBonusRows = (comparison?.rows || []).filter(isFlightBonusCredit)
+  const missingFlightBonuses = activities.filter(item => item.type === 'misc' && item.linkedFlightId
+    && activities.some(flight => flight.type === 'flight' && flight.id === item.linkedFlightId)
+    && report && item.date >= report.start && item.date <= report.end
+    && (!report.ranges || report.ranges.some(range => item.date >= range.start && item.date <= range.end))
+    && !(comparison?.rows || []).some(row => row.trackerActivityId === item.id))
+  const flightCount = flightRows.length + trackerOnly.length + missingFlightBonuses.length
+    + flightBonusRows.filter(row => !row.linkedFlightId || row.result !== 'Match').length
+  const miscRows = reviewRows.filter(row => row.kind === 'other' && !isFlightBonusCredit(row))
   const bonusRows = reviewRows.filter(row => row.kind === 'bonus')
   const cardRows = comparison?.cardRows || []
   const isPending = row => row.result === 'No Alaska credit in CSV' && statusTotals?.cardEnd && row.date > statusTotals.cardEnd
@@ -392,20 +407,14 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
   const reviewCounts = [
     [flightCount, trackerOnly.length ? 'flight entry' : 'flight', trackerOnly.length ? 'flight entries' : 'flights'],
     [miscRows.length, 'miscellaneous credit'],
-    [cardMonthCount, 'card month'], [bonusRows.length, 'card bonus', 'card bonuses'],
+    [cardMonthCount, 'card month'], [pendingMonths.length, 'pending card month'], [bonusRows.length, 'card bonus', 'card bonuses'],
     [report?.conflicts.length || 0, 'overlap'],
   ].filter(([count]) => count > 0).map(args => countLabel(...args))
   const matches = comparison?.rows.filter(row => row.result === 'Match' && row.kind !== 'card') || []
   const matchedFlights = matches.filter(row => row.kind === 'flight')
-  const matchedMisc = matches.filter(row => row.kind === 'other')
+  const matchedMisc = matches.filter(row => row.kind === 'other' && !isFlightBonusCredit(row))
   const matchedBonuses = matches.filter(row => row.kind === 'bonus')
   const comparedMonths = cardRows.filter(row => ['Match', 'N/A'].includes(row.result))
-  const cardStatus = [
-    cardMonthCount ? `${countLabel(cardMonthCount, 'month')} to review`
-      : comparedMonths.some(row => row.result === 'Match') ? 'Compared months match' : 'No monthly credits to compare',
-    pendingMonths.length ? `${countLabel(pendingMonths.length, 'month')} pending` : null,
-    bonusRows.length ? `${countLabel(bonusRows.length, 'bonus', 'bonuses')} to review` : null,
-  ].filter(Boolean).join(' · ')
   const totalsDiffer = statusTotals?.groups.some(group => group.difference !== 0)
   const reviewTitle = reviewCounts.length ? `${reviewList.format(reviewCounts)} to review`
     : totalsDiffer ? 'Status point totals differ' : comparison?.totals.compared ? 'Nothing to fix' : 'No credits to compare'
@@ -472,8 +481,9 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
       )}
       {comparison && (
         <div className="space-y-4">
-          <div className="space-y-1 rounded-xl bg-slate-50 p-3" role="status">
-            <h3 className="font-semibold text-slate-800">{reviewTitle}</h3>
+          <section aria-label="Needs review" className="space-y-3 rounded-xl bg-slate-50 p-3">
+            <h3 className="font-semibold text-slate-800">Needs review</h3>
+            <p className="text-sm text-slate-600" role="status">{reviewTitle}</p>
             {statusTotals && (
               <p className="text-xs text-slate-600">
                 Saved activity {report.start} to {statusTotals.end}.
@@ -492,13 +502,8 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
                 </ul>
               </details>
             )}
-          </div>
-          {statusTotals && <StatusTotals comparison={statusTotals} />}
-          {report.conflicts.length > 0 && <OverlapReview report={report} disabled={busy} onResolve={reviewOverlap} />}
-
-          <ReviewSection title="Flights" status={flightCount
-            ? `${flightCount} to review`
-            : matchedFlights.length ? 'All compared flights match' : 'No flights to compare'}>
+            {report.conflicts.length > 0 && <OverlapReview report={report} disabled={busy} onResolve={reviewOverlap} />}
+            {flightCount > 0 && <ReviewGroup title="Flights to review">
             {flightRows.length > 0 && (
               <>
                 <p className="text-xs text-slate-600">Select points corrections and matches you recognize. If a flight is missing from the tracker, add it in Flights.</p>
@@ -530,8 +535,8 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
               </>
             )}
             {trackerOnly.length > 0 && (
-              <details className="text-xs text-slate-600">
-                <summary className="cursor-pointer font-medium text-alaska-blue">{countLabel(trackerOnly.length, 'tracker flight')} without a CSV match</summary>
+              <div className="text-xs text-slate-600">
+                <h4 className="font-medium text-slate-800">{countLabel(trackerOnly.length, 'tracker flight')} without a CSV match</h4>
                 <p className="mt-2">Check Alaska Points Activity for these flights. If they posted after this export, upload a newer CSV.</p>
                 <ul className="mt-1 divide-y divide-slate-100">
                   {trackerOnly.map(flight => (
@@ -541,13 +546,12 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
                     }} />
                   ))}
                 </ul>
-              </details>
+              </div>
             )}
-            {matchedFlights.length > 0 && <MatchedActivity rows={matchedFlights} label="Matched flights" collapsed={flightCount > 0} />}
-          </ReviewSection>
-
-          <ReviewSection title="Miscellaneous" status={miscRows.length ? `${miscRows.length} to review`
-            : matchedMisc.length ? 'All compared credits match' : 'No credits to compare'}>
+            <FlightBonusAudit baseRows={(comparison?.rows || []).filter(row => row.kind === 'flight')}
+              bonusRows={flightBonusRows} missingBonuses={missingFlightBonuses} activities={activities} onLink={onLinkFlightBonus} mode="review" />
+            </ReviewGroup>}
+            {miscRows.length > 0 && <ReviewGroup title="Miscellaneous to review">
             {miscRows.length > 0 && (
               <>
                 {miscRows.some(row => row.change) && <p className="text-xs text-slate-600">Select the partner credits you want to add or update.</p>}
@@ -570,9 +574,29 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
                 </ul>
               </>
             )}
-            {matchedMisc.length > 0 && <MatchedActivity rows={matchedMisc} label="Matched credits" collapsed={miscRows.length > 0} />}
-          </ReviewSection>
-
+            </ReviewGroup>}
+            {(cardReviewRows.length > 0 || pendingMonths.length > 0 || bonusRows.length > 0) && <ReviewGroup title="Card spend to review">
+            {cardReviewRows.length > 0 && (
+              <>
+                <p className="text-xs text-slate-600">Compare flagged months with your bank statements. You can import a missing statement or correct a posting date using the date shown by your bank.</p>
+                <CardMonthRows rows={cardReviewRows} activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
+              </>
+            )}
+            {pendingMonths.length > 0 && (
+              <div className="text-xs text-slate-600">
+                <h4 className="font-medium text-slate-800">Pending · {countLabel(pendingMonths.length, 'month')}</h4>
+                <p className="mt-2">These months are past the latest saved card credit. Upload a newer CSV once Alaska posts the credits.</p>
+                <CardMonthRows rows={pendingMonths} pending activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
+              </div>
+            )}
+            {bonusRows.length > 0 && (
+              <div className="space-y-1 border-t border-slate-100 pt-2">
+                <h4 className="text-xs font-semibold text-slate-800">Card bonuses</h4>
+                <p className="text-xs text-slate-600">Check these anniversary credits against your entries in Card Spend.</p>
+                <ul className="divide-y divide-slate-100">{bonusRows.map(row => <ActivityRow key={row.id} row={row} />)}</ul>
+              </div>
+            )}
+            </ReviewGroup>}
           {onApply && actionRows.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg bg-slate-50 p-3">
               <div className="text-xs text-slate-600" aria-live="polite">
@@ -589,35 +613,19 @@ export default function AlaskaReconciliation({ audit, activities, statementPerio
             </div>
           )}
 
-          <ReviewSection title="Card Spend" status={cardStatus}>
-            {cardReviewRows.length > 0 && (
-              <>
-                <p className="text-xs text-slate-600">Compare flagged months with your bank statements. You can import a missing statement or correct a posting date using the date shown by your bank.</p>
-                <CardMonthRows rows={cardReviewRows} activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
-              </>
-            )}
-            {pendingMonths.length > 0 && (
-              <details className="text-xs text-slate-600">
-                <summary className="cursor-pointer font-medium">Pending · {countLabel(pendingMonths.length, 'month')}</summary>
-                <p className="mt-2">These months are past the latest saved card credit. Upload a newer CSV once Alaska posts the credits.</p>
-                <CardMonthRows rows={pendingMonths} pending activities={activities} onCorrectDate={onCorrectDate} onImportStatements={onImportStatements} />
-              </details>
-            )}
-            {bonusRows.length > 0 && (
-              <div className="space-y-1 border-t border-slate-100 pt-2">
-                <h4 className="text-xs font-semibold text-slate-800">Card bonuses</h4>
-                <p className="text-xs text-slate-600">Check these anniversary credits against your entries in Card Spend.</p>
-                <ul className="divide-y divide-slate-100">{bonusRows.map(row => <ActivityRow key={row.id} row={row} />)}</ul>
-              </div>
-            )}
-            {comparedMonths.length > 0 && (
-              <details className="text-xs text-slate-600">
-                <summary className="cursor-pointer font-medium">Compared card months · {comparedMonths.length}</summary>
-                <p className="mt-2">Uses saved posting dates. Unused spend and refunds carry into the next month.</p>
-                <CardMonthRows rows={comparedMonths} activities={activities} />
-              </details>
-            )}
-            {matchedBonuses.length > 0 && <MatchedActivity rows={matchedBonuses} label="Matched card bonuses" collapsed />}
+          </section>
+          {statusTotals && <StatusTotals comparison={statusTotals} />}
+
+          <ReviewSection title="Flights" status={matchedFlights.length ? 'Confirmed flight comparisons' : 'No confirmed flights'}>
+            <FlightBonusAudit baseRows={(comparison?.rows || []).filter(row => row.kind === 'flight')}
+              bonusRows={flightBonusRows} missingBonuses={missingFlightBonuses} activities={activities} mode="confirmed" />
+          </ReviewSection>
+          <ReviewSection title="Miscellaneous" status={`${matchedMisc.length} confirmed credits`}>
+            {matchedMisc.length > 0 && <MatchedActivity rows={matchedMisc} label="Confirmed credits" />}
+          </ReviewSection>
+          <ReviewSection title="Card Spend" status={`${comparedMonths.length} confirmed months · ${matchedBonuses.length} confirmed bonuses`}>
+            {comparedMonths.length > 0 && <CardMonthRows rows={comparedMonths} activities={activities} />}
+            {matchedBonuses.length > 0 && <MatchedActivity rows={matchedBonuses} label="Confirmed card bonuses" />}
           </ReviewSection>
           {onClose && reviewCounts.length === 0 && (
             <div className="flex justify-end">
