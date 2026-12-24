@@ -1,6 +1,10 @@
 import { readRecords } from './csv.js'
 import { countsTowardStatus, isFlight, isManualFlight, getToday, getMonthEnd, getCardMonths, getStatusBreakdown } from './calculations.js'
 import { isStatementBacked } from './statementCoverage.js'
+import { isLinkedFlightBonus } from './flightBonuses.js'
+
+export const isFlightBonusCredit = row => !!row.linkedFlightId || row.kind === 'other'
+  && /(?:GLOBAL LOCALS.*BONUS|FLIGHT.*BONUS|BONUS.*FLIGHT)/i.test(row.label)
 
 const headers = ['Date', 'Activity', 'Status', 'Points', 'Bonus Points', 'Total Points', 'Status Points']
 const pointsPattern = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/
@@ -116,16 +120,18 @@ export function compareStatusTotals(report, activities, year, today = getToday()
   const throughMonths = getCardMonths(activities, year, end)
   const currentMonths = end === today ? throughMonths : getCardMonths(activities, year, today)
   const alaska = { flights: 0, card: 0, bonus: 0, misc: 0 }
+  const miscActivities = activities.filter(activity => activity.type === 'misc')
   let cardEnd = null
   for (const row of report.rows) {
     if (row.date < report.start || row.date > end) continue
-    const group = row.kind === 'flight' ? 'flights' : row.kind === 'other' ? 'misc' : row.kind
+    const linkedCredit = row.kind === 'other' ? findMiscActivity(row, miscActivities, report.rows) : null
+    const group = row.kind === 'flight' || linkedCredit && isLinkedFlightBonus(linkedCredit, activities) ? 'flights' : row.kind === 'other' ? 'misc' : row.kind
     alaska[group] += row.points
     if (group === 'card' && (!cardEnd || row.date > cardEnd)) cardEnd = row.date
   }
   const cardThroughMonths = cardEnd === end ? throughMonths : cardEnd ? getCardMonths(activities, year, cardEnd) : beforeMonths
   const trackerAt = (months, date) => {
-    const points = getStatusBreakdown(yearActivities, months, date)
+    const points = getStatusBreakdown(yearActivities, months, date, activities)
     const card = cardSpendPoints(months)
     return { flights: points.flights.earned, card, bonus: points.card.earned - card, misc: points.misc.earned }
   }
@@ -182,8 +188,20 @@ export function cardSpendReviewItems(activities, date, today = getToday()) {
   }
 }
 
-function miscKey(date, label, points) {
+export function miscKey(date, label, points) {
   return JSON.stringify([date, label.trim().replace(/\s+/g, ' ').toUpperCase(), points])
+}
+
+function findMiscActivity(row, activities, rows) {
+  if (!row.label) return null
+  const key = miscKey(row.date, row.label, row.points)
+  const currentKeys = new Set(rows.filter(credit => credit.kind === 'other')
+    .map(credit => miscKey(credit.date, credit.label || '', credit.points)))
+  const earlierKeys = (row.previousPoints || []).map(points => miscKey(row.date, row.label, points))
+    .filter(previous => !currentKeys.has(previous))
+  return activities.find(activity => activity.alaskaActivityKey === key
+    || miscKey(activity.date, activity.description || '', activity.statusPoints) === key)
+    || activities.find(activity => earlierKeys.includes(activity.alaskaActivityKey))
 }
 
 function flightDayRoute(key) {
@@ -273,11 +291,7 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
       }
     }
     const key = row.kind === 'other' ? miscKey(row.date, row.label, row.points) : null
-    const earlierKeys = row.previousPoints?.map(points => miscKey(row.date, row.label, points))
-      .filter(previous => !miscCounts.has(previous)) || []
-    const existingMisc = key ? misc.find(activity => activity.alaskaActivityKey === key
-      || miscKey(activity.date, activity.description || '', activity.statusPoints) === key)
-      || misc.find(activity => earlierKeys.includes(activity.alaskaActivityKey)) : null
+    const existingMisc = key ? findMiscActivity(row, misc, report.rows) : null
     // A manually entered credit may have a shorter description. Flag a possible
     // overlap for review instead of assuming it should be imported a second time.
     const possibleMisc = key && misc.some(activity => activity.statusPoints === row.points
@@ -302,11 +316,12 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
       if (existingMisc && trackerPoints !== row.points && miscCounts.get(key) === 1) {
         change = { activity: existingMisc, data: { statusPoints: row.points, alaskaActivityKey: key } }
       }
-      if (key && !existingMisc && !possibleDuplicate && /^POINTS\.COM\s/i.test(row.label)) {
+      if (key && !existingMisc && !possibleDuplicate && /^(?:POINTS\.COM\s|GLOBAL LOCALS\b)/i.test(row.label)) {
         change = { data: { type: 'misc', date: row.date, description: row.label, statusPoints: row.points, alaskaActivityKey: key } }
       }
     }
-    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, trackerFlightId: flight?.id,
+    return { ...row, trackerPoints, result, cardMonth, change, trackerDate: bonus?.date, trackerFlightId: flight?.id, trackerActivityId: matchedActivity?.id,
+      linkedFlightId: existingMisc && isLinkedFlightBonus(existingMisc, activities) ? existingMisc.linkedFlightId : null,
       suggestedFlight, canChooseFlight, possibleDuplicate }
   }).filter(row => row.points !== 0 || row.trackerPoints !== null || row.result === 'Needs review')
   const cardRows = rows.filter(row => row.kind === 'card')
@@ -330,4 +345,16 @@ export function compareAlaskaActivity(report, activities, { today = getToday() }
     }
   }
   return { rows, cardRows, trackerOnly, totals, manualFlightOptions }
+}
+
+// A check reflects the current saved ledger, not merely a historical import tag.
+export function verifiedAlaskaActivityIds(comparison, today = getToday()) {
+  const rows = comparison?.rows || []
+  const counts = new Map()
+  for (const row of rows) {
+    if (row.trackerActivityId) counts.set(row.trackerActivityId, (counts.get(row.trackerActivityId) || 0) + 1)
+  }
+  return new Set(rows.filter(row => row.result === 'Match' && row.status.toLowerCase() === 'credited'
+    && row.date <= today && counts.get(row.trackerActivityId) === 1)
+    .map(row => row.trackerActivityId).filter(Boolean))
 }
